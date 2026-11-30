@@ -2350,6 +2350,9 @@ def today_signals(q, conds, last_date, limit=30):
 SIG_HTML = os.path.join("docs", "_rule_signals.html")   # 欄だけのHTML（web_report.py もこれを読み込む）
 INDEX_HTML = os.path.join("docs", "index.html")
 SIG_START, SIG_END = "<!--RULE_SIGNALS_START-->", "<!--RULE_SIGNALS_END-->"
+# 2026-12-01 担当1：トップの欄の下書き。毎時のルール探索が作っておき、朝8時・16時の top_page.yml はこれを貼るだけにする
+# （top_page.yml で5年分の特徴量を作り直すと、メモリ16GBの限界近く（山 約12GB）で runner が止まるため）
+TOP_STAGE = os.path.join("rules", "top_block.html")
 
 
 def _code4(c):
@@ -2499,7 +2502,11 @@ def top_signals_html(state, q, last_date):
 
 def write_top_signals(state, q, last_date):
     """欄を docs/_rule_signals.html に保存し、docs/index.html の該当部分を差し替える（無ければ見出しの下に入れる）"""
-    block = top_signals_html(state, q, last_date)
+    splice_top_block(top_signals_html(state, q, last_date))
+
+
+def splice_top_block(block):
+    """欄の HTML を docs/_rule_signals.html に保存し、docs/index.html の該当部分を差し替える"""
     open(SIG_HTML, "w", encoding="utf-8").write(block)
     if not os.path.exists(INDEX_HTML):
         return
@@ -3363,7 +3370,7 @@ def git_push(msg):
         print("git", " ".join(a), "->", r.returncode, (r.stdout + r.stderr).strip()[:300])
         return r.returncode
     run("add", *[p for p in (RULES_MD, RULES_HTML, STATE, os.path.join("rules", "feature_report.md"), ROBUST_MD, ROBUST_HTML,
-                             SIG_HTML, INDEX_HTML)
+                             SIG_HTML, INDEX_HTML, TOP_STAGE)
                  if os.path.exists(p)])
     if run("commit", "-m", msg) != 0:
         return
@@ -3379,7 +3386,16 @@ def main():
     ap.add_argument("--push", action="store_true")
     ap.add_argument("--force-write", action="store_true")
     ap.add_argument("--page-only", action="store_true", help="ルール探索はせず、ページ（トップの欄を含む）だけ作り直す")
+    ap.add_argument("--splice-top", action="store_true",
+                    help="データを読まず、毎時のルール探索が作った欄の下書き（rules/top_block.html）をトップページに貼るだけ")
     a = ap.parse_args()
+    if a.splice_top:
+        if not os.path.exists(TOP_STAGE):
+            print(f"{TOP_STAGE} がありません（毎時のルール探索がまだ作っていない）。欄は前回のまま")
+            return   # 失敗にしない（今日の候補・実績ページの保存は続ける）
+        splice_top_block(open(TOP_STAGE, encoding="utf-8").read())
+        print(f"{TOP_STAGE} をトップページの欄に貼りました")
+        return
 
     q = add_features(load_data(not a.no_fetch))
     # 2026-11-30 担当1：q[q["win"].notna()] は全要因の列（約380列）を丸ごと複製し、5年分では数GBになって
@@ -3441,6 +3457,11 @@ def main():
         print("上位10銘柄用のルール評価に失敗:", e)
     # ルールページは毎回作り直す。トップページの欄は朝8時・16時の top_page.yml（--page-only）だけが更新する
     write_outputs(state, q, last_date, top=a.page_only)
+    try:   # トップの欄の下書き（表示はしない。朝8時・16時の top_page.yml が --splice-top で貼る）
+        open(TOP_STAGE, "w", encoding="utf-8").write(top_signals_html(state, q, last_date))
+        print(f"{TOP_STAGE} を更新（トップの欄の下書き）")
+    except Exception as e:
+        print("トップの欄の下書きの作成に失敗:", e)
     print("rules/RULES.md・docs/rules.html を更新" + ("・トップページの欄を更新" if a.page_only else ""))
     if a.push:
         if improved:
