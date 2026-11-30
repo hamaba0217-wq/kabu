@@ -998,6 +998,16 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
         q["sec_up_frac"] = (q["ret1"] > 0).astype(float).where(q["ret1"].notna()).groupby([q["date"], q["sector"]]).transform("mean")
     else:
         q["bounce_rel"] = q["sec_tv_rank"] = q["sec_up_frac"] = np.nan
+    # 仮説(2026-12-01 担当1 104周目)：業種ぐるみの戻りの初動（11/25〜30 の半導体株の一斉反発の観察から）。
+    #  sec_bounce5 同業種の「直近5日の安値からの戻り」の中央値（業種全体がすでに底から戻り始めたか）
+    #  bounce_sec_rel 銘柄の戻り−業種の中央値（業種の戻りに対して先行か出遅れか）
+    #  mkt_bounce5 市場全体の5日安値からの戻りの中央値。すべて t 終値で確定
+    if "sector" in q.columns and "bounce5" in q.columns:
+        q["sec_bounce5"] = q.groupby(["date", "sector"])["bounce5"].transform("median")
+        q["bounce_sec_rel"] = q["bounce5"] - q["sec_bounce5"]
+    else:
+        q["sec_bounce5"] = q["bounce_sec_rel"] = np.nan
+    q["mkt_bounce5"] = q.groupby("date")["bounce5"].transform("median") if "bounce5" in q.columns else np.nan
     # 仮説(2026-11-22 31回目2周目)：直近20日で最大の日次下落からの経過日数（ショックが新しいか古いか）・
     # 売買代金の5日平均/60日平均（注目度が1週間単位で高まっているか）。すべて t 終値時点で確定
     q["min1_days"] = q.groupby("code", sort=False)["ret1"].transform(
@@ -1730,6 +1740,9 @@ GRID = {
     "sec_wide":  [(">=", 0.5), (">=", 0.25), ("<=", 0.1)],
     # 仮説(2026-11-22 24回目)：安値からの戻り始め・下げの集中度・出来高のクライマックス
     "bounce5":   [(">=", 0.05), (">=", 0.02), ("<=", 0.005)],
+    "sec_bounce5": [(">=", 0.08), (">=", 0.05), (">=", 0.03), ("<=", 0.01)],
+    "bounce_sec_rel": [(">=", 0.05), (">=", 0.02), ("<=", -0.02), ("<=", -0.05)],
+    "mkt_bounce5": [(">=", 0.05), (">=", 0.03), ("<=", 0.01)],
     "crash_speed": [(">=", 0.7), ("<=", 0.3), ("<=", 0.0)],
     "vol_climax": [(">=", 1.0), (">=", 0.7), ("<=", 0.2)],
     # 仮説(2026-11-22 25回目)：歪度・非流動性・市場全体の騰落の歪み
@@ -2031,7 +2044,7 @@ LABEL = {
     "sec_big5": "業種の大型株(時価総額上位3)の5日騰落", "big_gap5": "業種の大型株の5日騰落-その銘柄の5日騰落",
     "us10y_chg5": "米10年金利の5日変化(%pt・前日)", "vix_pk20": "VIXの20日最大に対する比(前日)", "usdjpy_ret1": "ドル円の1日変化(前日)",
     "sales_yoy": "売上高の前年同期比(直近の決算)", "sec_wide": "急落が広がった業種の割合(市場全体)",
-    "bounce5": "直近5日の安値からの戻り", "crash_speed": "下げの集中度(5日騰落/20日騰落)",
+    "bounce5": "直近5日の安値からの戻り", "sec_bounce5": "同業種の直近5日の安値からの戻り(中央値)", "bounce_sec_rel": "5日安値からの戻り−業種の中央値(業種の戻りに対する先行)", "mkt_bounce5": "市場全体の直近5日の安値からの戻り(中央値)", "crash_speed": "下げの集中度(5日騰落/20日騰落)",
     "vol_climax": "出来高のクライマックス(当日/前60日の最大)",
     "skew60": "日次騰落の歪度(60日)", "illiq20": "非流動性(|日次騰落|/売買代金億円, 20日平均)", "illiq_chg": "流動性の急変(Amihud非流動性の5日平均/60日平均)", "dn_tv_share20": "下げ日の売買代金の割合(20日)", "mkt_illiq_chg": "市場全体の流動性の急変(銘柄のAmihud5日/60日の中央値)", "illiq_chg_rel": "市場に対する流動性の急変(銘柄/市場の中央値)", "illiq1_chg": "判定日当日の値の飛び方(当日のAmihud/60日平均)", "illiq10_chg": "流動性の急変(Amihud非流動性の10日平均/60日平均)", "hit10_rate": "跳ねやすさの実績(過去の日から20日以内に高値+10%に届いた割合・確定分のみ)", "vix_corr60": "VIXの1日変化との相関(60日)", "vix_tail5": "恐怖の向かい風(VIX相関×VIX5日変化)", "fye_months": "決算期末までの月数", "sec_illiq_chg": "業種ぐるみの流動性の急変(業種内のAmihud5日/60日の中央値)", "illiq_asym20": "下げ日と上げ日の値の飛びやすさの比(Amihud、20日)",
     "xs_skew5": "市場全体の5日騰落の歪度(全銘柄)",
