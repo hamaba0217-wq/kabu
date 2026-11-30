@@ -163,6 +163,35 @@ def _shrink(q: pd.DataFrame) -> pd.DataFrame:
     return q
 
 
+def _masof(q, right, left_on, right_on, by, direction="backward", **kw):
+    """pd.merge_asof(q.sort_values(left_on), right, ...) と同じ値の列を、表全体を複製せずに q に書き足す（行の順番は q のまま）。
+    2026-11-30 担当1：merge_asof・sort_values・drop のたびに約380列の表が複製され、5年分で Actions のメモリ16GBを超えていたための対策"""
+    k = pd.DataFrame({by: q[by].to_numpy(), left_on: q[left_on].to_numpy(), "_pos": np.arange(len(q))})
+    k = k.sort_values(left_on, kind="stable")
+    r = pd.merge_asof(k, right, left_on=left_on, right_on=right_on, by=by, direction=direction, **kw).sort_values("_pos")
+    for c in r.columns:
+        if c not in (by, left_on, "_pos"):
+            q[c] = r[c].to_numpy()
+    return q
+
+
+def _dropc(q, cols):
+    """q.drop(columns=cols) と同じ（複製せずに列を消す）"""
+    for c in cols:
+        if c in q.columns:
+            del q[c]
+    return q
+
+
+def _sort_cd(q):
+    """q.sort_values(["code", "date"]).reset_index(drop=True) と同じ。すでにその順なら複製しない"""
+    if isinstance(q.index, pd.RangeIndex) and q.index.start == 0 and q.index.step == 1 and len(q) > 1:
+        c = q["code"].to_numpy(); d = q["date"].to_numpy()
+        if bool(((c[1:] > c[:-1]) | ((c[1:] == c[:-1]) & (d[1:] > d[:-1]))).all()):
+            return q
+    return q.sort_values(["code", "date"]).reset_index(drop=True)
+
+
 def add_context(q: pd.DataFrame) -> pd.DataFrame:
     """相場全体・投資家心理・外部要因（金/国債/金利/為替/米株/原油/VIX）・季節性・決算タイミング"""
     dates = pd.DatetimeIndex(sorted(q["date"].unique()))
@@ -382,18 +411,17 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
             f["code"] = f["code"].astype(str)
             f["disclosed_date"] = pd.to_datetime(f["disclosed_date"])
             f = f.drop_duplicates().sort_values("disclosed_date")
-            q = q.sort_values("date")
-            q = pd.merge_asof(q, f.rename(columns={"disclosed_date": "last_disc"}),
+            q = _masof(q, f.rename(columns={"disclosed_date": "last_disc"}),
                               left_on="date", right_on="last_disc", by="code", direction="backward")
             q["since_disc"] = (q["date"] - q["last_disc"]).dt.days
             # 仮説(2026-11-21 14回目)：決算発表後の株価反応＝発表日前日の終値から t 終値までの騰落（発表から20日以内のみ）
-            q = q.sort_values(["code", "date"]).reset_index(drop=True)
+            q = _sort_cd(q)
             pc = q.groupby("code", sort=False)["close"].shift(1)
             q["_pc_disc"] = pc.where(q["date"] == q["last_disc"])
             q["_pc_disc"] = q.groupby(["code", "last_disc"])["_pc_disc"].transform("first")
             q["disc_ret"] = (q["close"] / q["_pc_disc"] - 1).where(q["since_disc"] <= 20)
-            q = q.drop(columns=["_pc_disc"])
-            q = q.drop(columns=["last_disc"])
+            q = _dropc(q, ["_pc_disc"])
+            q = _dropc(q, ["last_disc"])
     except Exception as e:
         print(f"[警告] 決算日データなし: {e}")
     # 仮説(担当2 51周目)：信用取引週末残高（需給）。急落中に個人が買い増した（信用買い残が増えた）銘柄は戻りの重し、
@@ -412,16 +440,16 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
             mg["_s4"] = mg.groupby("code")["short_margin"].shift(4)
             mg["_avail"] = mg["date"] + pd.Timedelta(days=7)
             mg = mg.drop(columns=["date"]).sort_values("_avail")
-            q = q.drop(columns=["mg_ratio", "mg_long_chg4", "mg_short_chg4", "mg_long_d"]).sort_values("date")
-            q = pd.merge_asof(q, mg, left_on="date", right_on="_avail", by="code", direction="backward",
+            q = _dropc(q, ["mg_ratio", "mg_long_chg4", "mg_short_chg4", "mg_long_d"])
+            q = _masof(q, mg, left_on="date", right_on="_avail", by="code", direction="backward",
                               tolerance=pd.Timedelta(days=14))
-            q = q.sort_values(["code", "date"]).reset_index(drop=True)
+            q = _sort_cd(q)
             _v20 = q.groupby("code", sort=False)["volume"].transform(lambda s: s.rolling(20, min_periods=10).mean())
             q["mg_ratio"] = q["long_margin"] / q["short_margin"].where(q["short_margin"] > 0)
             q["mg_long_chg4"] = q["long_margin"] / q["_l4"].where(q["_l4"] > 0) - 1
             q["mg_short_chg4"] = q["short_margin"] / q["_s4"].where(q["_s4"] > 0) - 1
             q["mg_long_d"] = q["long_margin"] / _v20.where(_v20 > 0)
-            q = q.drop(columns=["long_margin", "short_margin", "_l4", "_s4", "_avail"])
+            q = _dropc(q, ["long_margin", "short_margin", "_l4", "_s4", "_avail"])
     except Exception as e:
         print(f"[警告] 信用残データなし: {e}")
     # 仮説(2026-11-25 担当1 100周目)：決算期末までの月数（季節性。期末前の配当・株主優待の権利取り、期末後の決算待ち）。
@@ -436,12 +464,12 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
             _fy["disclosed_date"] = pd.to_datetime(_fy["disclosed_date"])
             _fy["_fym"] = pd.to_datetime(_fy["period_end"]).dt.month.astype(float)
             _fy = _fy.drop_duplicates(["code", "disclosed_date"], keep="last").sort_values("disclosed_date")[["code", "disclosed_date", "_fym"]]
-            q = q.drop(columns=["fye_months"]).sort_values("date")
-            q = pd.merge_asof(q, _fy.rename(columns={"disclosed_date": "_d_fy"}),
+            q = _dropc(q, ["fye_months"])
+            q = _masof(q, _fy.rename(columns={"disclosed_date": "_d_fy"}),
                               left_on="date", right_on="_d_fy", by="code", direction="backward")
-            q = q.sort_values(["code", "date"]).reset_index(drop=True)
+            q = _sort_cd(q)
             q["fye_months"] = ((q["_fym"] - q["date"].dt.month) % 12).where(q["_fym"].notna())
-            q = q.drop(columns=["_d_fy", "_fym"])
+            q = _dropc(q, ["_d_fy", "_fym"])
     except Exception as e:
         print(f"[警告] 決算月データなし: {e}")
     # 仮説(2026-11-21 7回目)：PBR・会社予想（営業利益）の修正率（発表日当日までに開示された値のみ）
@@ -465,14 +493,13 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
             ok = (fc["period_type"] != "FY") & (pgap <= 200) & (prev.abs() > 0)   # FYの発表は翌期の予想に切り替わるので除外
             fc["fc_rev"] = np.where(ok, (fc["fc_operating_profit"] - prev) / prev.abs(), np.nan)
             fc = fc.dropna(subset=["fc_rev"])[["code", "disclosed_date", "fc_rev"]]
-            q = q.sort_values("date")
-            q = pd.merge_asof(q, b.sort_values("disclosed_date").rename(columns={"disclosed_date": "d_bps"}),
+            q = _masof(q, b.sort_values("disclosed_date").rename(columns={"disclosed_date": "d_bps"}),
                               left_on="date", right_on="d_bps", by="code", direction="backward")
             q["pbr"] = q["close"] / q["bps"]
-            q = pd.merge_asof(q, fc.sort_values("disclosed_date").rename(columns={"disclosed_date": "d_fc"}),
+            q = _masof(q, fc.sort_values("disclosed_date").rename(columns={"disclosed_date": "d_fc"}),
                               left_on="date", right_on="d_fc", by="code", direction="backward")
             q.loc[(q["date"] - q["d_fc"]).dt.days > 100, "fc_rev"] = np.nan   # 古い修正は使わない
-            q = q.drop(columns=["d_bps", "bps", "d_fc"])
+            q = _dropc(q, ["d_bps", "bps", "d_fc"])
             # 仮説(2026-11-21 8回目)：会社予想に対する営業利益の進捗の上振れ・時価総額
             g0 = cache.load("fin")
             g0_ns = g0["fc_net_sales"].values if "fc_net_sales" in g0.columns else None
@@ -485,7 +512,7 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
                                      g0["operating_profit"] / g0["fc_operating_profit"] - exp, np.nan)
             pe = g0.dropna(subset=["prog_ex"])[["code", "disclosed_date", "prog_ex"]] \
                 .drop_duplicates(["code", "disclosed_date"], keep="last").sort_values("disclosed_date")
-            q = pd.merge_asof(q.sort_values("date"), pe.rename(columns={"disclosed_date": "d_pe"}),
+            q = _masof(q, pe.rename(columns={"disclosed_date": "d_pe"}),
                               left_on="date", right_on="d_pe", by="code", direction="backward")
             q.loc[(q["date"] - q["d_pe"]).dt.days > 100, "prog_ex"] = np.nan
             so = g0[g0["shares_outstanding"] > 0][["code", "disclosed_date", "shares_outstanding"]] \
@@ -495,30 +522,30 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
             so["sh_chg"] = so.groupby("code")["shares_outstanding"].pct_change()
             so.loc[so["sh_chg"].abs() > 0.5, "sh_chg"] = np.nan
             so = so.sort_values("disclosed_date")
-            q = pd.merge_asof(q.sort_values("date"), so.rename(columns={"disclosed_date": "d_so"}),
+            q = _masof(q, so.rename(columns={"disclosed_date": "d_so"}),
                               left_on="date", right_on="d_so", by="code", direction="backward")
             q["mcap"] = q["close"] * q["shares_outstanding"]
             q["turn20"] = q["tv20"] / q["mcap"].replace(0, np.nan)   # 仮説(14回目)：売買の回転率（20日平均売買代金/時価総額）
-            q = q.drop(columns=["d_pe", "d_so", "shares_outstanding"])
+            q = _dropc(q, ["d_pe", "d_so", "shares_outstanding"])
             # 仮説(2026-11-21 12回目)：予想営業利益の利回り（会社予想の営業利益/時価総額）・予想営業利益率（営業利益/売上）
             fz = g0[["code", "disclosed_date", "fc_operating_profit"]].copy()
             fz["fc_ns"] = g0_ns if g0_ns is not None else np.nan
             fz = fz.dropna(subset=["fc_operating_profit"]).drop_duplicates(["code", "disclosed_date"], keep="last")                 .sort_values("disclosed_date").rename(columns={"disclosed_date": "d_fz", "fc_operating_profit": "fc_op_now"})
-            q = pd.merge_asof(q.sort_values("date"), fz, left_on="date", right_on="d_fz", by="code", direction="backward")
+            q = _masof(q, fz, left_on="date", right_on="d_fz", by="code", direction="backward")
             old = (q["date"] - q["d_fz"]).dt.days > 200
             q["op_yield"] = (q["fc_op_now"] / q["mcap"].replace(0, np.nan)).where(~old)
             q["fc_margin"] = (q["fc_op_now"] / q["fc_ns"].where(q["fc_ns"] > 0)).where(~old)
             # 仮説(2026-11-22 52回目)：予想売上高の利回り（会社予想の売上高/時価総額＝PSRの逆数。赤字でも測れる割安さ）
             q["sales_yld"] = (q["fc_ns"].where(q["fc_ns"] > 0) / q["mcap"].replace(0, np.nan)).where(~old)
-            q = q.drop(columns=["d_fz", "fc_op_now", "fc_ns"])
+            q = _dropc(q, ["d_fz", "fc_op_now", "fc_ns"])
             # 仮説(2026-11-21 15回目)：今期見通しの伸び＝直近の会社予想営業利益/直近の本決算(FY)の営業利益実績 − 1
             fya = g0[(g0["period_type"] == "FY") & (g0["operating_profit"] > 0)][["code", "disclosed_date", "operating_profit"]]                 .drop_duplicates(["code", "disclosed_date"], keep="last").sort_values("disclosed_date")                 .rename(columns={"disclosed_date": "d_fya", "operating_profit": "fy_op"})
             fcz = g0.dropna(subset=["fc_operating_profit"])[["code", "disclosed_date", "fc_operating_profit"]]                 .drop_duplicates(["code", "disclosed_date"], keep="last").sort_values("disclosed_date")                 .rename(columns={"disclosed_date": "d_fcz", "fc_operating_profit": "fc_op_g"})
-            q = pd.merge_asof(q.sort_values("date"), fya, left_on="date", right_on="d_fya", by="code", direction="backward")
-            q = pd.merge_asof(q.sort_values("date"), fcz, left_on="date", right_on="d_fcz", by="code", direction="backward")
+            q = _masof(q, fya, left_on="date", right_on="d_fya", by="code", direction="backward")
+            q = _masof(q, fcz, left_on="date", right_on="d_fcz", by="code", direction="backward")
             okg = ((q["date"] - q["d_fya"]).dt.days <= 300) & ((q["date"] - q["d_fcz"]).dt.days <= 200) & (q["d_fcz"] >= q["d_fya"] - pd.Timedelta(days=45))
             q["fc_growth"] = (q["fc_op_g"] / q["fy_op"] - 1).where(okg)
-            q = q.drop(columns=["d_fya", "fy_op", "d_fcz", "fc_op_g"])
+            q = _dropc(q, ["d_fya", "fy_op", "d_fcz", "fc_op_g"])
             # 仮説(2026-11-21 13回目)：売上の進捗率の上振れ＝累計売上/会社予想の売上 − 標準進捗（利益より振れが小さい）
             gs = cache.load("fin")
             if {"net_sales", "fc_net_sales"} <= set(gs.columns):
@@ -528,10 +555,10 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
                 exs = gs["period_type"].map({"1Q": 0.25, "2Q": 0.5, "3Q": 0.75})
                 gs["sales_prog"] = np.where(gs["fc_net_sales"] > 0, gs["net_sales"] / gs["fc_net_sales"] - exs, np.nan)
                 sp = gs.dropna(subset=["sales_prog"])[["code", "disclosed_date", "sales_prog"]]                     .drop_duplicates(["code", "disclosed_date"], keep="last").sort_values("disclosed_date")
-                q = pd.merge_asof(q.sort_values("date"), sp.rename(columns={"disclosed_date": "d_sp"}),
+                q = _masof(q, sp.rename(columns={"disclosed_date": "d_sp"}),
                                   left_on="date", right_on="d_sp", by="code", direction="backward")
                 q.loc[(q["date"] - q["d_sp"]).dt.days > 100, "sales_prog"] = np.nan
-                q = q.drop(columns=["d_sp"])
+                q = _dropc(q, ["d_sp"])
             # 仮説(2026-11-21 19回目2周目)：営業利益の前年同期比（同じ四半期区分の約1年前の開示と比較、発表日当日までの値のみ）
             gy = g0[["code", "disclosed_date", "period_type", "operating_profit"]].dropna(subset=["operating_profit"])                 .drop_duplicates(["code", "disclosed_date"], keep="last").sort_values("disclosed_date").copy()
             gy["d_prev"] = gy["disclosed_date"] - pd.Timedelta(days=365)
@@ -541,10 +568,10 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
                                by=["code", "period_type"], direction="nearest", tolerance=pd.Timedelta(days=60))
             gy["op_yoy"] = np.where(gy["op_py"] > 0, gy["operating_profit"] / gy["op_py"] - 1, np.nan)
             gy = gy.dropna(subset=["op_yoy"])[["code", "disclosed_date", "op_yoy"]].sort_values("disclosed_date")
-            q = pd.merge_asof(q.sort_values("date"), gy.rename(columns={"disclosed_date": "d_yoy"}),
+            q = _masof(q, gy.rename(columns={"disclosed_date": "d_yoy"}),
                               left_on="date", right_on="d_yoy", by="code", direction="backward")
             q.loc[(q["date"] - q["d_yoy"]).dt.days > 100, "op_yoy"] = np.nan
-            q = q.drop(columns=["d_yoy"])
+            q = _dropc(q, ["d_yoy"])
             # 仮説(2026-11-21 22回目3周目)：売上高の前年同期比（営業利益と同じ方法。発表日当日までの値のみ）
             if "net_sales" not in g0.columns:
                 g0["net_sales"] = np.nan
@@ -556,10 +583,10 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
                                 by=["code", "period_type"], direction="nearest", tolerance=pd.Timedelta(days=60))
             gs2["sales_yoy"] = np.where(gs2["ns_py"] > 0, gs2["net_sales"] / gs2["ns_py"] - 1, np.nan)
             gs2 = gs2.dropna(subset=["sales_yoy"])[["code", "disclosed_date", "sales_yoy"]].sort_values("disclosed_date")
-            q = pd.merge_asof(q.sort_values("date"), gs2.rename(columns={"disclosed_date": "d_syoy"}),
+            q = _masof(q, gs2.rename(columns={"disclosed_date": "d_syoy"}),
                               left_on="date", right_on="d_syoy", by="code", direction="backward")
             q.loc[(q["date"] - q["d_syoy"]).dt.days > 100, "sales_yoy"] = np.nan
-            q = q.drop(columns=["d_syoy"])
+            q = _dropc(q, ["d_syoy"])
             # 仮説(2026-11-22 29回目)：営業利益率の前年同期比の変化（%pt。同じ四半期区分の約1年前の開示と比較、発表日当日までの値のみ）
             gm = g0[["code", "disclosed_date", "period_type", "operating_profit", "net_sales"]].dropna(subset=["operating_profit", "net_sales"])                 .drop_duplicates(["code", "disclosed_date"], keep="last").sort_values("disclosed_date").copy()
             gm = gm[gm["net_sales"] > 0]
@@ -571,10 +598,10 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
                                by=["code", "period_type"], direction="nearest", tolerance=pd.Timedelta(days=60))
             gm["opm_chg"] = gm["opm"] - gm["opm_py"]
             gm = gm.dropna(subset=["opm_chg"])[["code", "disclosed_date", "opm_chg"]].sort_values("disclosed_date")
-            q = pd.merge_asof(q.sort_values("date"), gm.rename(columns={"disclosed_date": "d_opm"}),
+            q = _masof(q, gm.rename(columns={"disclosed_date": "d_opm"}),
                               left_on="date", right_on="d_opm", by="code", direction="backward")
             q.loc[(q["date"] - q["d_opm"]).dt.days > 100, "opm_chg"] = np.nan
-            q = q.drop(columns=["d_opm"])
+            q = _dropc(q, ["d_opm"])
     except Exception as e:
         print(f"[警告] PBR・予想修正なし: {e}")
     # 仮説(2026-11-21 7回目)：業種ローテーション＝業種全体の20日騰落（中央値）
@@ -607,9 +634,9 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
         rk = q.groupby(["date", "sector"])["mcap"].rank(ascending=False, method="first")
         q["sec_big5"] = q["ret5"].where(rk <= 3).groupby([q["date"], q["sector"]]).transform("mean")
         q["big_gap5"] = q["sec_big5"] - q["ret5"]
-    q = q.drop(columns=["sec20_prev"])
+    q = _dropc(q, ["sec20_prev"])
     # 仮説(2026-11-21 9回目)：市場との連動（60日ベータ）・為替感応度（円安と株価の60日相関）
-    q = q.sort_values(["code", "date"]).reset_index(drop=True)
+    q = _sort_cd(q)
     gc = q["code"]
 
     def _roll(s):
@@ -757,7 +784,7 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
     q["sec_share"] = ((q["ret20"] - q["rel_sec20"]) / _dn20).clip(-1, 2) if "rel_sec20" in q.columns else np.nan
     # 仮説(2026-11-21 19回目)：市場全体の投げ売り度＝20日騰落が-20%以下の銘柄の割合（t 終値で確定）
     q["frac_crash"] = (q["ret20"] <= -0.2).astype(float).where(q["ret20"].notna()).groupby(q["date"]).transform("mean")
-    return q.sort_values(["code", "date"]).reset_index(drop=True)
+    return _sort_cd(q)
 
 
 def add_features(q: pd.DataFrame) -> pd.DataFrame:
@@ -1262,7 +1289,8 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
         q["sec_fx_tail20"] = q["fx_tail_rel"] = q["sec_us_tail20"] = np.nan
     # 仮説(53回目10周目 担当1)：月替わりの季節性＝前月の月間騰落（前月末/前々月末の終値。当月に入れば確定済み）と月初来騰落（前月末→t）
     _ym = q["date"].dt.year * 12 + q["date"].dt.month
-    _me = q.assign(_ym=_ym).groupby(["code", "_ym"], sort=False)["close"].last().rename("_mc").reset_index()
+    # 2026-11-30 担当1：q.assign(...) は表全体（約380列）を複製してメモリの山になっていたため、必要な列だけで集計（結果は同じ）
+    _me = pd.DataFrame({"code": q["code"].values, "_ym": _ym.values, "close": q["close"].values}).groupby(["code", "_ym"], sort=False)["close"].last().rename("_mc").reset_index()
     _me = _me.sort_values(["code", "_ym"])
     _me["_pm_ret"] = _me.groupby("code")["_mc"].pct_change()
     _me["_ym"] = _me["_ym"] + 1      # 翌月から使う
