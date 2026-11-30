@@ -3253,8 +3253,11 @@ def main():
     a = ap.parse_args()
 
     q = add_features(load_data(not a.no_fetch))
-    valid = q[q["win"].notna()]
-    d0, d1 = valid["date"].min(), valid["date"].max()
+    # 2026-11-30 担当1：q[q["win"].notna()] は全要因の列（約380列）を丸ごと複製し、5年分では数GBになって
+    # Actions（メモリ16GB）が途中で止まっていた（11/24夜〜の失敗）。日付の列だけ取り出す
+    _vd = q.loc[q["win"].notna(), "date"]
+    d0, d1 = _vd.min(), _vd.max()
+    del _vd
     edges = list(pd.date_range(d0, d1 + pd.Timedelta(days=1), periods=4))
     last_date = q["date"].max()
     print(f"データ {q['code'].nunique()}銘柄 {q['date'].min().date()}〜{last_date.date()} / 検証期間 {d0.date()}〜{d1.date()}")
