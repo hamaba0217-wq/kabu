@@ -175,6 +175,27 @@ def _masof(q, right, left_on, right_on, by, direction="backward", **kw):
     return q
 
 
+KEEP_RECENT_DAYS = int(os.environ.get("KEEP_RECENT_DAYS", "400"))   # 流動性条件を満たさない行も残す直近の暦日数（チャート・今日の候補・ページ用）
+
+
+def keep_rows(q, last_date):
+    """検証に使われない行を捨てて表を小さくする（2026-12-01 担当1：5年分で約8GBになり Actions のメモリ16GBを超えたため）。
+    残す行：流動性条件 BASE を満たす行（ETF を除く。evaluate はこの行しか使わない）＋直近 KEEP_RECENT_DAYS 日のすべての行。
+    行番号（index）は元のまま残す（dedup_trades が銘柄内の行の間隔に使う）。特徴量はすべて捨てる前に計算済み。
+    1列ずつ作り直して元の列を消すので、メモリの山は表1つ分を大きく超えない"""
+    keep = apply(q, []) | (q["date"] >= last_date - pd.Timedelta(days=KEEP_RECENT_DAYS))
+    keep = keep.to_numpy()
+    if keep.all():
+        return q
+    idx = q.index[keep]
+    data = {}
+    for c in list(q.columns):
+        data[c] = q[c].to_numpy()[keep]
+        del q[c]
+    print(f"検証に使わない行を除外: {len(keep):,} → {int(keep.sum()):,} 行")
+    return pd.DataFrame(data, index=idx)
+
+
 def _dropc(q, cols):
     """q.drop(columns=cols) と同じ（複製せずに列を消す）"""
     for c in cols:
@@ -3369,6 +3390,7 @@ def main():
     edges = list(pd.date_range(d0, d1 + pd.Timedelta(days=1), periods=4))
     last_date = q["date"].max()
     print(f"データ {q['code'].nunique()}銘柄 {q['date'].min().date()}〜{last_date.date()} / 検証期間 {d0.date()}〜{d1.date()}")
+    q = keep_rows(q, last_date)
 
     state = json.load(open(STATE, encoding="utf-8")) if os.path.exists(STATE) else None
     base = evaluate(q, [], edges)
