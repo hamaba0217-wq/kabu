@@ -1,4 +1,7 @@
 # 研究ログ（新しい順）
+## 2026-12-01 02:06 担当1 121周目（テーマAを5年分でも出す）
+- top_page.yml の最後（ページを保存して push した後）に `python intraday_lab.py` を追加し、rules/intraday_report.md を5年分で作り直して push する。continue-on-error・30分上限なので、失敗してもトップページの更新には影響しない。次の平日 7:23 の実行から反映。
+- intraday_lab.py は表を複製しない形（ETF は条件で除外、_sort_cd を使用）に直し、手元の結果が前の版と同じであることを確認。YAML の構文を確認済み。
 ## 2026-12-01 02:01 担当1 120周目（利用者の別枠テーマA：大きく下げた日に14時ごろ買う）
 - J-Quants の前場四本値（/v2/equities/bars/daily/am）は**現在の契約プランでは使えない**（403「This API is not available on your subscription」）。CLAUDE.md の指示どおり**当日終値を14時の代わりの目安**にした。
 - 新しく `intraday_lab.py`（rule_lab.py は変えない）→ rules/intraday_report.md。3つの買い方を同じ信号で比較：A 翌朝始値（本来）／B 当日終値（当日の終値まで見て判定＝上限の目安）／C 当日終値（前日までの20日騰落＋当日の寄り付きの下げだけで判定＝14時に分かる情報）。
