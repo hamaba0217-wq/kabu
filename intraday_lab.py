@@ -60,15 +60,15 @@ def stats(q, mask, win, pnl, dd, edges):
 
 def main():
     q = L.add_features(L.load_data(False))
-    q = q[~q["etf"]].copy() if "etf" in q.columns else q
-    q = q.sort_values(["code", "date"]).reset_index(drop=True)
+    q = L._sort_cd(q)   # 表を複製しない（Actions のメモリ16GB対策。すでに銘柄・日付順なら何もしない）
     g = q.groupby("code", sort=False)
-    liq = (q["tv20"] >= 5e8) & (q["close"] >= 200)            # rule_lab の BASE と同じ流動性
+    noetf = ~q["etf"] if "etf" in q.columns else pd.Series(True, index=q.index)
+    liq = (q["tv20"] >= 5e8) & (q["close"] >= 200) & noetf    # rule_lab の BASE と同じ流動性（ETF除く）
     pc = g["close"].shift(1)
     # t-1 終値までの20日騰落（14時に分かる）と、当日の寄り付きの下げ（14時に分かる）
     ret20_prev = g["ret20"].shift(1)
     gap_open = q["open"] / pc - 1
-    liq_prev = g["tv20"].shift(1).ge(5e8) & pc.ge(200)
+    liq_prev = g["tv20"].shift(1).ge(5e8) & pc.ge(200) & noetf
     # 買い方ごとの結果
     wA, pA, dA = q["win"], q["pnl"], q["dd10"]                  # 翌朝始値（本来）
     wB, pB, dB = outcome(q, q["close"])                          # 当日終値（B・C 共通の買値）

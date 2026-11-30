@@ -56,3 +56,16 @@ jobs:
             git pull --rebase -X theirs origin main && git push origin HEAD:main && break
             sleep 15
           done
+      # 別枠テーマA（当日14時ごろ買う。前場データが無いので当日終値で代用）の5年分の比較。ページの保存の後に行うので、トップページの更新は遅れない。
+      # 失敗してもトップページには影響しない（continue-on-error）
+      - name: 別枠テーマA（当日買い vs 翌朝買い）の5年分の比較
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          python -u intraday_lab.py
+          git add rules/intraday_report.md
+          git commit -m "別枠テーマA：当日買い vs 翌朝買いの比較（5年分）" || exit 0
+          for i in 1 2 3; do
+            git pull --rebase -X theirs origin main && git push origin HEAD:main && break
+            sleep 15
+          done
