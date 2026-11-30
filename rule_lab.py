@@ -859,6 +859,11 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
     q["ovn5"] = np.expm1(lg_on.groupby(q["code"]).transform(lambda s: s.rolling(5, min_periods=5).sum()))
     # 仮説(2026-11-23 担当1 70周目)：20日で最も大きい夜間の窓（1回の大きなショックか、小さな窓の積み重ねか）。t 終値で確定
     q["ovn_min20"] = np.expm1(lg_on.groupby(q["code"]).transform(lambda s: s.rolling(20, min_periods=20).min()))
+    # 仮説(2026-12-01 担当1 118周目)：20日の下げのうち夜間（寄り付き）で起きた割合＝log夜間20日累計/log(夜間+日中)。
+    #  20日の騰落が-5%以下の銘柄のみ。1に近い＝寄り付きの売り（海外・材料）で下げ、日中はむしろ買われた。t 終値で確定
+    _lo20 = np.log1p(q["ovn20"]); _li20 = np.log1p(q["intra20"]); _lt = _lo20 + _li20
+    q["ovn_share20"] = (_lo20 / _lt).where(_lt <= np.log(0.95)).clip(-1, 3)
+    del _lo20, _li20, _lt
     # 仮説(2026-11-21 17回目)：上向きの反転足＝前日が下落し、当日の終値が前日の高値を上回る（t 終値時点で確定）
     ph = g["high"].shift(1)
     q["rev_up"] = ((c > ph) & (g["close"].shift(1) < g["close"].shift(2))).astype(float).where(ph.notna())
@@ -1742,6 +1747,7 @@ GRID = {
     "ovn20":     [("<=", -0.10), ("<=", -0.08), ("<=", -0.04), (">=", 0.05)],
     "intra20":   [("<=", -0.15), ("<=", -0.08), (">=", 0.10)],
     "ovn5":      [("<=", -0.06), ("<=", -0.04), ("<=", -0.025)],
+    "ovn_share20": [(">=", 1.5), (">=", 1.0), (">=", 0.7), ("<=", 0.3), ("<=", 0.0)],
     "xs_disp5":  [(">=", 0.03), ("<=", 0.018)],
     "fc_growth": [(">=", 0.20), (">=", 0.10), ("<=", -0.10)],
     # 仮説(2026-11-21 17回目)
@@ -2100,7 +2106,7 @@ LABEL = {
     "sec_big5": "業種の大型株(時価総額上位3)の5日騰落", "big_gap5": "業種の大型株の5日騰落-その銘柄の5日騰落",
     "us10y_chg5": "米10年金利の5日変化(%pt・前日)", "vix_pk20": "VIXの20日最大に対する比(前日)", "usdjpy_ret1": "ドル円の1日変化(前日)",
     "sales_yoy": "売上高の前年同期比(直近の決算)", "sec_wide": "急落が広がった業種の割合(市場全体)",
-    "bounce5": "直近5日の安値からの戻り", "sec_bounce5": "同業種の直近5日の安値からの戻り(中央値)", "bounce_sec_rel": "5日安値からの戻り−業種の中央値(業種の戻りに対する先行)", "mkt_bounce5": "市場全体の直近5日の安値からの戻り(中央値)", "sec_tv_shr": "業種の売買代金シェアの5日/60日(業種への資金の出入り)", "tv_shr_sec": "業種内での銘柄の売買代金シェアの5日/60日", "sec_tv_shr_pk10": "業種の売買代金シェア(5日/60日)の直近10日の最大(資金集中の山)", "reb_cnt20": "直近20日(前日まで)に5日安値から+5%以上戻した日数(失敗した戻り)", "inside1": "はらみ足(当日の高値・安値が前日の範囲内)", "nr4": "当日の値幅が直近4日で最小", "reb_fail": "直近20日の戻りの日の終値の最高値からの下げ(戻り売りに捕まった深さ)", "sec_fc_rev": "同業種の直近の会社予想(営業利益)の修正率(中央値)", "mkt_fc_up": "市場全体で直近の予想修正のうち上方修正の割合", "crash_speed": "下げの集中度(5日騰落/20日騰落)",
+    "bounce5": "直近5日の安値からの戻り", "sec_bounce5": "同業種の直近5日の安値からの戻り(中央値)", "bounce_sec_rel": "5日安値からの戻り−業種の中央値(業種の戻りに対する先行)", "mkt_bounce5": "市場全体の直近5日の安値からの戻り(中央値)", "sec_tv_shr": "業種の売買代金シェアの5日/60日(業種への資金の出入り)", "tv_shr_sec": "業種内での銘柄の売買代金シェアの5日/60日", "sec_tv_shr_pk10": "業種の売買代金シェア(5日/60日)の直近10日の最大(資金集中の山)", "reb_cnt20": "直近20日(前日まで)に5日安値から+5%以上戻した日数(失敗した戻り)", "ovn_share20": "20日の下げのうち夜間(寄り付き)で起きた割合(1超=日中はむしろ上げ)", "inside1": "はらみ足(当日の高値・安値が前日の範囲内)", "nr4": "当日の値幅が直近4日で最小", "reb_fail": "直近20日の戻りの日の終値の最高値からの下げ(戻り売りに捕まった深さ)", "sec_fc_rev": "同業種の直近の会社予想(営業利益)の修正率(中央値)", "mkt_fc_up": "市場全体で直近の予想修正のうち上方修正の割合", "crash_speed": "下げの集中度(5日騰落/20日騰落)",
     "vol_climax": "出来高のクライマックス(当日/前60日の最大)",
     "skew60": "日次騰落の歪度(60日)", "illiq20": "非流動性(|日次騰落|/売買代金億円, 20日平均)", "illiq_chg": "流動性の急変(Amihud非流動性の5日平均/60日平均)", "dn_tv_share20": "下げ日の売買代金の割合(20日)", "mkt_illiq_chg": "市場全体の流動性の急変(銘柄のAmihud5日/60日の中央値)", "illiq_chg_rel": "市場に対する流動性の急変(銘柄/市場の中央値)", "illiq1_chg": "判定日当日の値の飛び方(当日のAmihud/60日平均)", "illiq10_chg": "流動性の急変(Amihud非流動性の10日平均/60日平均)", "hit10_rate": "跳ねやすさの実績(過去の日から20日以内に高値+10%に届いた割合・確定分のみ)", "vix_corr60": "VIXの1日変化との相関(60日)", "vix_tail5": "恐怖の向かい風(VIX相関×VIX5日変化)", "fye_months": "決算期末までの月数", "sec_illiq_chg": "業種ぐるみの流動性の急変(業種内のAmihud5日/60日の中央値)", "illiq_asym20": "下げ日と上げ日の値の飛びやすさの比(Amihud、20日)",
     "xs_skew5": "市場全体の5日騰落の歪度(全銘柄)",
@@ -2183,7 +2189,7 @@ def fmt_cond(f, op, th):
         return "製造業" if op == ">=" else "非製造業"
     if f == "is_def":
         return "ディフェンシブ業種" if op == ">=" else "ディフェンシブ業種以外"
-    if f in ("sec_vratio", "mkt_vratio", "vratio", "rsi14", "clpos", "vdry", "pbr", "vol_exp", "vix_rel60", "sec_crash_pk", "vix_pk20", "sec_wide", "hammer5", "ac20", "px_lvl", "clpos5", "sec_corr60", "sec_tv_rank", "sec_up_frac", "tv5_60", "rng5_20", "us_corr60", "sec_above25", "mkt_above25", "lo_cnt20", "sec_mcap_rank", "oil_corr60", "ret20_xr", "rsi2", "rsi_div", "sec_rsi2", "ret1_z", "sec_lo60_frac", "sec_rank5", "prior_crash", "eff20", "sec_lo60_off", "mkt_rv_exp", "mkt_rv_off", "mkt_speed", "sales_yld", "mkt_dn_tv", "mkt_dn_tv5", "disc_season", "fx_tail20", "rate_corr60", "rate_tail20", "fx_tail5", "oil_tail20", "sec_fx_tail20", "fx_tail_rel", "us_tail20", "sec_us_tail20", "riskoff5", "riskoff_off", "us_rv_ratio", "lim_dn20", "lim_up20", "vix_corr60", "vix_tail5", "fye_months", "gold_corr60", "gold_tail20", "beta_up60", "beta_dn60", "beta_asym", "vix_rv_gap", "pbr_cross1", "pbr_vs1", "split60", "split120", "rsplit120", "big_dn20", "big_dn_share", "ovh10", "ovh_all", "gap_cnt", "mkt_gap_frac", "sup5", "sec_gap_frac", "sec_crash_hit", "bd_left", "up_vol5", "sec_cap_age", "sec_cap_days10", "mg_ratio", "mg_long_d", "nk_beta", "nk_beta120", "fomc_next", "fomc_prev", "boj_next", "boj_prev", "mkt_tv_rel", "dn_vol_dry", "sec_tv_shr", "tv_shr_sec", "mkt_fc_up", "sec_tv_shr_pk10", "reb_cnt20", "inside1", "nr4"):
+    if f in ("sec_vratio", "mkt_vratio", "vratio", "rsi14", "clpos", "vdry", "pbr", "vol_exp", "vix_rel60", "sec_crash_pk", "vix_pk20", "sec_wide", "hammer5", "ac20", "px_lvl", "clpos5", "sec_corr60", "sec_tv_rank", "sec_up_frac", "tv5_60", "rng5_20", "us_corr60", "sec_above25", "mkt_above25", "lo_cnt20", "sec_mcap_rank", "oil_corr60", "ret20_xr", "rsi2", "rsi_div", "sec_rsi2", "ret1_z", "sec_lo60_frac", "sec_rank5", "prior_crash", "eff20", "sec_lo60_off", "mkt_rv_exp", "mkt_rv_off", "mkt_speed", "sales_yld", "mkt_dn_tv", "mkt_dn_tv5", "disc_season", "fx_tail20", "rate_corr60", "rate_tail20", "fx_tail5", "oil_tail20", "sec_fx_tail20", "fx_tail_rel", "us_tail20", "sec_us_tail20", "riskoff5", "riskoff_off", "us_rv_ratio", "lim_dn20", "lim_up20", "vix_corr60", "vix_tail5", "fye_months", "gold_corr60", "gold_tail20", "beta_up60", "beta_dn60", "beta_asym", "vix_rv_gap", "pbr_cross1", "pbr_vs1", "split60", "split120", "rsplit120", "big_dn20", "big_dn_share", "ovh10", "ovh_all", "gap_cnt", "mkt_gap_frac", "sup5", "sec_gap_frac", "sec_crash_hit", "bd_left", "up_vol5", "sec_cap_age", "sec_cap_days10", "mg_ratio", "mg_long_d", "nk_beta", "nk_beta120", "fomc_next", "fomc_prev", "boj_next", "boj_prev", "mkt_tv_rel", "dn_vol_dry", "sec_tv_shr", "tv_shr_sec", "mkt_fc_up", "sec_tv_shr_pk10", "reb_cnt20", "inside1", "nr4", "ovn_share20"):
         return f"{lab} {op} {th:g}"
     return f"{lab} {op} {th*100:+g}%"
 
