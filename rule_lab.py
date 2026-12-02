@@ -3344,6 +3344,27 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
                        f"  - 局面別：" + "、".join(f"{g.s:%Y-%m}〜{g.e:%m} {int(g.n)}件 {pct(g.w)}" for g in ep_.itertuples())]
         except Exception as e:
             md += ["", f"（局面の多い seeds の集計は失敗：{e}）"]
+        # 担当2 133周目：銘柄を2群（コードの文字の和の偶奇）に分けたときの成績（情報用）。
+        # 条件が銘柄の性質を捉えていれば両群でそろう。片方の群だけ高ければ、少数の銘柄のつまみ食いの疑い
+        try:
+            _wide2 = sorted([r for r in srows if r[13] >= 30 and r[5] >= 7], key=lambda r: -r[14])[:20]
+            def _grp(cs_):
+                tg_ = dedup_trades(q, apply(q, cs_))
+                g_ = tg_["code"].astype(str).map(lambda c: sum(map(ord, c)) % 2).to_numpy()
+                a_, b_ = tg_[g_ == 0], tg_[g_ == 1]
+                return a_, b_
+            hrow = []
+            for lbl_, cs_ in [("採用ルール", conds)] + [(r[6], r[16]) for r in _wide2]:
+                a_, b_ = _grp(cs_)
+                if len(a_) and len(b_):
+                    hrow.append(f"| {len(a_)} | {pct(a_['win'].mean())} | {len(b_)} | {pct(b_['win'].mean())} | "
+                                f"{(a_['win'].mean() - b_['win'].mean()) * 100:+.1f}pt | {a_['code'].nunique()} / {b_['code'].nunique()} | {lbl_} |")
+            if hrow:
+                md += ["", "## 銘柄を2群に分けたとき（コードの文字の和の偶奇。採用ルールと局面の多い seeds 上位20。情報用）", "",
+                       "条件が銘柄の性質を捉えていれば両群の勝率はそろう（取引数による誤差の目安：各群100件で±5pt程度）。", "",
+                       "| 群A 取引数 | 群A 勝率 | 群B 取引数 | 群B 勝率 | 差 | 銘柄数 A/B | 条件 |", "|---|---|---|---|---|---|---|"] + hrow
+        except Exception as e:
+            md += ["", f"（銘柄を2群に分けた集計は失敗：{e}）"]
     try:
         _ct = dedup_trades(q, apply(q, conds))
         _ci = pd.to_datetime(_ct["date"]) >= QUICK_FROM
