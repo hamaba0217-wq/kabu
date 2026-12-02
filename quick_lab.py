@@ -63,6 +63,35 @@ def parse_combo(s):
     return out
 
 
+def compare_5y(rows, path=os.path.join("rules", "feature_report.md")):
+    """担当2 119周目：速報（手元8か月）と5年分（Actions の feature_report.md）で要因の効き目が食い違うものを並べる。
+    速報だけで効く要因を追いかけないための目安（情報用）。食い違ったら5年分を優先する"""
+    if not os.path.exists(path):
+        return []
+    fy = {}
+    for ln in open(path, encoding="utf-8"):
+        c = [x.strip() for x in ln.split("|")]
+        if len(c) >= 8 and c[2].isdigit():
+            try:
+                fy[c[1]] = (int(c[2]), float(c[4].rstrip("pt")), c[5])
+            except ValueError:
+                pass
+    both = [(r, fy[r["label"]]) for r in rows if r["label"] in fy and r["n"] >= 150 and fy[r["label"]][0] >= 300]
+    if len(both) < 10:
+        return []
+    agree = sum(1 for r, f in both if (r["lift"] * 100 > 3) == (f[1] > 3))
+    srt = sorted(both, key=lambda x: x[0]["lift"] * 100 - x[1][1])
+    hd = ["| 条件 | 速報の基準との差 | 速報の取引数 | 5年分の基準との差 | 5年分の取引数 | 5年分の最悪期間 |", "|---|---|---|---|---|---|"]
+    row = lambda r, f: f"| {r['label']} | {r['lift']*100:+.1f}pt | {r['n']} | {f[1]:+.1f}pt | {f[0]} | {f[2]} |"
+    out = ["", "## 5年分（feature_report.md）との食い違い（速報150件以上・5年分300件以上の共通の条件。情報用：食い違ったら5年分を優先）", "",
+           f"- 共通の条件 {len(both)} 個のうち「基準より+3pt超で効く」の判定が一致 {agree} 個（{agree / len(both) * 100:.0f}%）", "",
+           "### 速報では効くが5年分では効かない（差が5pt超、上位15）", ""] + hd
+    out += [row(r, f) for r, f in srt[::-1][:15] if r["lift"] * 100 - f[1] > 5]
+    out += ["", "### 5年分では効くが速報では効かない（差が5pt超、上位15）", ""] + hd
+    out += [row(r, f) for r, f in srt[:15] if f[1] - r["lift"] * 100 > 5]
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
@@ -107,6 +136,7 @@ def main():
     for r in rows:
         md.append(f"| {r['label']} | {r['n']} | {L.pct(r['win'])} | {r['lift']*100:+.1f}pt | "
                   f"{L.pct(r['min_split_win'])} | {L.pct(r['pnl'], 2)} |")
+    md += compare_5y(rows)
     os.makedirs("rules", exist_ok=True)
     open(REPORT, "w", encoding="utf-8").write("\n".join(md) + "\n")
     print(f"→ {REPORT}（{len(rows)}条件）")
