@@ -366,6 +366,9 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
     ctx["month"] = ctx.index.month
     ctx["dow"] = ctx.index.dayofweek
     ctx["dom"] = ctx.index.day                                         # 仮説(2026-11-21 2回目)：月末・月初効果
+    # 仮説(2026-12-02 担当1 141周目)：四半期末(3・6・9・12月末)までの暦日数（機関投資家の期末の持ち高調整・益出し売りの前後。暦で決まるので先読みではない）
+    _qe = pd.DatetimeIndex(dates).to_period("Q").end_time.normalize()
+    ctx["qe_days"] = (_qe - pd.DatetimeIndex(dates)).days.astype(float)
     # 仮説(2026-11-21 9回目)：連休前＝次の営業日までの暦日数（取引所の休日は事前に公表されているので先読みではない）
     ds = pd.Series(dates, index=dates)
     gapd = (ds.shift(-1) - ds).dt.days
@@ -878,6 +881,9 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
     dnb = (q["ret1"] < 0).astype(int)
     grp2 = (dnb == 0).groupby(q["code"]).cumsum()
     q["dn_streak"] = dnb.groupby([q["code"], grp2]).cumsum().astype(float)
+    # 仮説(2026-12-02 担当1 141周目)：連続安の後の初めての陽線＝当日上げたとき、その直前の連続下落日数（当日下げた日は0）。売りの一巡を確かめてから入る
+    _pds = q.groupby("code", sort=False)["dn_streak"].shift(1)
+    q["turn_up"] = _pds.where(q["ret1"] > 0, 0.0).where(q["ret1"].notna() & _pds.notna())
     # 仮説(2026-11-21 13回目)：ボラの急拡大＝直近5日の日次ボラ/前60日の日次ボラ（t 終値時点で確定）
     sd5 = q.groupby("code", sort=False)["ret1"].transform(lambda s: s.rolling(5, min_periods=5).std())
     sd60 = q.groupby("code", sort=False)["ret1"].transform(lambda s: s.shift(5).rolling(60, min_periods=40).std())
@@ -2094,6 +2100,8 @@ GRID = {
     "fomc_prev": [("<=", 3), ("<=", 5)],
     "boj_next": [("<=", 3), ("<=", 5), (">=", 15)],
     "boj_prev": [("<=", 2), ("<=", 5)],
+    "turn_up": [(">=", 3), (">=", 5)],
+    "qe_days": [("<=", 10), (">=", 30), (">=", 60)],
 }
 
 LABEL = {
@@ -2106,6 +2114,7 @@ LABEL = {
     "breadth": "値上がり銘柄の割合", "adr25": "騰落レシオ(25日)",
     "lev_z": "個人の強気度(レバETF/インバETF売買代金の偏差)", "rel_sec20": "業種平均に対する20日騰落の差",
     "boj_next": "日銀の金融政策決定会合の結果が出るまでの営業日数", "boj_prev": "日銀の金融政策決定会合の結果が出てからの営業日数(0=当日)",
+    "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数",
     "fomc_next": "FOMCの結果が判明するまでの営業日数", "fomc_prev": "FOMCの結果が判明してからの営業日数",
     "cn_ret20": "中国株(上証50 ETF)の20日騰落", "cn_ret5": "中国株(上証50 ETF)の5日騰落",
     "cu_ret20": "銅(ETF)の20日騰落", "cu_ret5": "銅(ETF)の5日騰落", "cu_au20": "銅/金の比の20日変化(対数)",
@@ -2208,7 +2217,7 @@ def fmt_cond(f, op, th):
         return f"{DOW[int(th)]}曜日"
     if f == "dom":
         return f"{lab} {op} {th:g}日"
-    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60"):
+    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days"):
         return f"{lab} {op} {th:g}日"
     if f == "since_disc":
         return f"{lab} {op} {th:g}日"
