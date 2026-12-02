@@ -561,6 +561,7 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
                               left_on="date", right_on="d_so", by="code", direction="backward")
             q["mcap"] = q["close"] * q["shares_outstanding"]
             q["turn20"] = q["tv20"] / q["mcap"].replace(0, np.nan)   # 仮説(14回目)：売買の回転率（20日平均売買代金/時価総額）
+            q["turn_pre"] = q["tv_pre"] / q["mcap"].replace(0, np.nan) if "tv_pre" in q.columns else np.nan   # 仮説(2026-12-02 担当1 154周目)：急落前の平常時の回転率
             q = _dropc(q, ["d_pe", "d_so", "shares_outstanding"])
             # 仮説(2026-11-21 12回目)：予想営業利益の利回り（会社予想の営業利益/時価総額）・予想営業利益率（営業利益/売上）
             fz = g0[["code", "disclosed_date", "fc_operating_profit"]].copy()
@@ -846,6 +847,8 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
     q["vol20"] = g["ret1"].transform(lambda s: s.rolling(20, min_periods=15).std())
     tv = q["turnover_value"] if "turnover_value" in q.columns else c * v
     q["tv20"] = tv.groupby(q["code"]).transform(lambda s: s.rolling(20, min_periods=15).mean())
+    # 仮説(2026-12-02 担当1 154周目)：急落前（平常時）の売買代金＝t-80〜t-21日の平均（急落時の一時的な売買急増を含まない）
+    q["tv_pre"] = tv.groupby(q["code"]).transform(lambda s: s.shift(21).rolling(60, min_periods=40).mean())
     q["vratio"] = v / v.groupby(q["code"]).transform(lambda s: s.shift(1).rolling(20, min_periods=15).mean())
     d = q["ret1"].fillna(0)
     up = d.clip(lower=0).groupby(q["code"]).transform(lambda s: s.rolling(14, min_periods=14).mean())
@@ -2110,6 +2113,7 @@ GRID = {
     "boj_prev": [("<=", 2), ("<=", 5)],
     "turn_up": [(">=", 3), (">=", 5)],
     "dbl_bot": [("<=", -0.1), ("<=", 0), (">=", 0), ("<=", 0.05)],
+    "turn_pre": [(">=", 0.005), (">=", 0.01), ("<=", 0.003)],
     "crash_days": [("<=", 2), ("<=", 5), (">=", 10)],
     "qe_days": [("<=", 10), (">=", 30), (">=", 60)],
 }
@@ -2124,6 +2128,7 @@ LABEL = {
     "breadth": "値上がり銘柄の割合", "adr25": "騰落レシオ(25日)",
     "lev_z": "個人の強気度(レバETF/インバETF売買代金の偏差)", "rel_sec20": "業種平均に対する20日騰落の差",
     "boj_next": "日銀の金融政策決定会合の結果が出るまでの営業日数", "boj_prev": "日銀の金融政策決定会合の結果が出てからの営業日数(0=当日)",
+    "turn_pre": "急落前(t-80〜t-21日)の平常時の回転率(売買代金/時価総額)",
     "dbl_bot": "以前の安値(t-120〜t-21日の最安値)からの距離(二番底)", "crash_days": "20日騰落-15%以下が続いている日数(急落の鮮度)",
     "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数",
     "fomc_next": "FOMCの結果が判明するまでの営業日数", "fomc_prev": "FOMCの結果が判明してからの営業日数",
