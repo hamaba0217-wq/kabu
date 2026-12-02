@@ -2,80 +2,159 @@
 <html lang="ja"><head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>勝率改善ルール</title>
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0B1120" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<title>勝率改善ルール｜株ルール研究</title>
 <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; background: #f8f9fa; color: #333; line-height: 1.6; }
-    .wrap { max-width: 1100px; margin: 0 auto; padding: 16px; }
-    h1 { color: #1a73e8; border-bottom: 2px solid #1a73e8; padding-bottom: 10px; font-size: 1.5em; }
-    h2 { color: #2c3e50; margin-top: 26px; font-size: 1.2em; border-left: 4px solid #1a73e8; padding-left: 10px; }
-    .nav { display: flex; flex-wrap: wrap; gap: 6px; background: #1a73e8; padding: 8px 12px; position: sticky; top: 0; z-index: 10; }
-    .nav a { color: #fff; text-decoration: none; font-weight: 600; font-size: 0.9em; padding: 6px 10px; border-radius: 6px; }
-    .nav a.active { background: rgba(255,255,255,0.25); }
-    .nav a:hover { background: rgba(255,255,255,0.15); }
-    .date-badge { background: #e8f0fe; color: #1a73e8; padding: 5px 12px; border-radius: 4px; font-weight: bold; display: inline-block; margin-bottom: 20px; }
-    .strategy-container { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin-bottom: 30px; }
-    .strategy-card { background: #fff; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.08); padding: 20px; border-top: 4px solid #1a73e8; }
-    .strategy-card.alt { border-top-color: #28a745; }
-    .strategy-card h3 { margin-top: 0; color: #1a73e8; font-size: 1.1em; }
-    .strategy-card.alt h3 { color: #28a745; }
-    .strategy-card p { font-size: 0.9em; margin-bottom: 10px; }
-    .strategy-card ul { font-size: 0.85em; padding-left: 20px; color: #555; }
-    .tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-    table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.08); margin-top: 15px; font-size: 0.9em; }
-    th, td { padding: 11px 13px; text-align: center; border-bottom: 1px solid #eee; white-space: nowrap; }
-    th { background: #1a73e8; color: #fff; font-weight: 600; cursor: pointer; user-select: none; }
-    th[data-sortable]:after { content: " \2195"; opacity: 0.5; font-size: 0.85em; }
-    tr:hover { background: #f1f3f4; }
-    .badge-main { background: #e8f0fe; color: #1a73e8; padding: 4px 8px; border-radius: 4px; font-weight: bold; font-size: 0.85em; }
-    .badge-sub { background: #e6f4ea; color: #137333; padding: 4px 8px; border-radius: 4px; font-weight: bold; font-size: 0.85em; }
-    .price-buy { font-weight: bold; color: #2c3e50; }
-    .price-tp { font-weight: bold; color: #137333; }
-    .price-sl { font-weight: bold; color: #d93025; }
-    .win { color: #137333; font-weight: bold; }
-    .lose { color: #d93025; font-weight: bold; }
-    .track { color: #8a6d00; font-weight: bold; }
-    .card { background: #fff; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.08); padding: 16px 20px; margin-top: 12px; }
-    .no-data { text-align: center; padding: 40px; color: #666; background: #fff; border-radius: 8px; margin-top: 15px; }
-    .note { color: #888; font-size: 0.82em; margin-top: 16px; }
-    footer { margin-top: 40px; text-align: center; font-size: 0.8em; color: #888; padding-bottom: 30px; }
-    .chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-top: 15px; }
-    .chart-card { background: #fff; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.08); padding: 12px 14px; }
-    .chart-card .ttl { font-weight: 700; color: #2c3e50; font-size: 0.95em; }
-    .chart-card .sub { color: #888; font-size: 0.8em; margin-bottom: 6px; }
-    .chart-card .px { font-size: 0.8em; margin-top: 4px; }
-    .chart-card .px b { color: #2c3e50; } .chart-card .px .tp { color: #137333; } .chart-card .px .sl { color: #d93025; }
-    svg.candles { width: 100%; height: auto; display: block; border: 1px solid #f0f0f0; border-radius: 4px; }
-    .chart-none { color: #999; font-size: 0.85em; padding: 20px; text-align: center; }
-    .pick-list { margin-top: 15px; }
-    .pick-list .chart-card { margin-bottom: 14px; max-width: 640px; }
-    .chart-card .ttl .res { margin-left: 6px; font-size: 0.9em; }
-    .legend { font-size: 0.78em; color: #777; margin: 6px 0 0; }
-    .legend .up { color: #1e88e5; font-weight: 700; } .legend .dn { color: #e53935; font-weight: 700; }
+    /* ===== デザインの基本（色・文字・余白）。端末の設定に合わせて暗い/明るい配色を切り替える ===== */
+    :root {
+      color-scheme: dark light;
+      --bg: #0B1120; --surface: #111A2E; --surface-2: #17223A; --border: #24324D;
+      --text: #E6EAF2; --muted: #9AA8BF; --primary: #6EA8FE; --primary-soft: rgba(110,168,254,.14);
+      --pos: #34D399; --pos-soft: rgba(52,211,153,.14); --neg: #F87171; --neg-soft: rgba(248,113,113,.14);
+      --warn: #FBBF24; --warn-soft: rgba(251,191,36,.14);
+      --up: #4C9BFF; --down: #FF5C5C; --chart-bg: #0E1628; --grid: #1D2942; --mark: #C08BFF; --line-buy: #A3AEC2;
+      --nav-bg: rgba(11,17,32,.92);
+      --radius: 12px; --shadow: 0 1px 2px rgba(0,0,0,.35);
+      --font: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", "Segoe UI", Meiryo, sans-serif;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #F3F5F9; --surface: #FFFFFF; --surface-2: #F1F4F9; --border: #DDE3EC;
+        --text: #0F172A; --muted: #51607A; --primary: #1D4ED8; --primary-soft: rgba(29,78,216,.08);
+        --pos: #047857; --pos-soft: rgba(4,120,87,.09); --neg: #B91C1C; --neg-soft: rgba(185,28,28,.08);
+        --warn: #8A5A00; --warn-soft: rgba(217,119,6,.10);
+        --up: #1E6FE0; --down: #E03A3A; --chart-bg: #FFFFFF; --grid: #EDF1F6; --mark: #7E22CE; --line-buy: #5B6474;
+        --nav-bg: rgba(255,255,255,.94); --shadow: 0 1px 3px rgba(15,23,42,.08);
+      }
+    }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body { font-family: var(--font); margin: 0; background: var(--bg); color: var(--text); line-height: 1.6; font-size: 16px; }
+    a { color: var(--primary); text-underline-offset: 2px; }
+    a:focus-visible, th:focus-visible, summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 20px 16px 8px; }
+    h1 { font-size: 1.45rem; line-height: 1.35; margin: 6px 0 10px; letter-spacing: .01em; }
+    h2 { font-size: 1.15rem; margin: 32px 0 10px; padding-top: 4px; display: flex; align-items: center; gap: 8px; }
+    h2::before { content: ""; width: 4px; height: 1.1em; border-radius: 2px; background: var(--primary); flex: none; }
+    h3 { font-size: 1.02rem; margin: 22px 0 8px; color: var(--text); }
+    b, strong { font-weight: 700; }
+    td, .px, .stat, .card, .meta, .date-badge { font-variant-numeric: tabular-nums; }
+
+    /* ===== 上部メニュー（スマホでは横にスクロール） ===== */
+    .nav { position: sticky; top: 0; z-index: 20; background: var(--nav-bg); backdrop-filter: saturate(160%) blur(10px);
+           -webkit-backdrop-filter: saturate(160%) blur(10px); border-bottom: 1px solid var(--border); }
+    .nav-in { max-width: 1120px; margin: 0 auto; display: flex; align-items: center; gap: 4px; padding: 6px 10px;
+              overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    .nav-in::-webkit-scrollbar { display: none; }
+    .brand { font-weight: 800; font-size: .95rem; color: var(--text); white-space: nowrap; padding: 0 10px 0 4px; margin-right: 4px;
+             border-right: 1px solid var(--border); }
+    .nav a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border-radius: 10px;
+             color: var(--muted); text-decoration: none; font-weight: 600; font-size: .9rem; white-space: nowrap;
+             transition: background-color .2s ease, color .2s ease; }
+    .nav a svg { width: 18px; height: 18px; flex: none; }
+    .nav a:hover { color: var(--text); background: var(--surface-2); }
+    .nav a.active { color: var(--primary); background: var(--primary-soft); }
+
+    /* ===== カード・バッジ・文字 ===== */
+    .date-badge, .meta { display: inline-flex; align-items: center; gap: 6px; background: var(--surface-2); color: var(--muted);
+             border: 1px solid var(--border); padding: 4px 12px; border-radius: 999px; font-size: .85rem; font-weight: 600; margin: 2px 0 14px; }
+    .card, .strategy-card, .no-data { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+             box-shadow: var(--shadow); padding: 16px 18px; margin-top: 12px; }
+    .card.strong { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); background:
+             linear-gradient(180deg, var(--primary-soft), transparent 140px), var(--surface); }
+    .card .name { font-weight: 700; font-size: 1.02rem; margin-bottom: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .card ul { margin: 6px 0; padding-left: 1.2em; } .card li { margin: 3px 0; }
+    .stat { color: var(--text); font-size: .93rem; margin: 6px 0; }
+    .no-data { text-align: center; color: var(--muted); padding: 32px 18px; }
+    .none { color: var(--muted); padding: 12px 0; }
+    .note { color: var(--muted); font-size: .82rem; margin-top: 18px; line-height: 1.7; }
+    .legend { font-size: .82rem; color: var(--muted); margin: 8px 0 0; line-height: 1.8; }
+    .legend .up { color: var(--up); font-weight: 700; } .legend .dn { color: var(--down); font-weight: 700; }
+    .c-buy { color: var(--line-buy); } .c-tp { color: var(--pos); } .c-sl { color: var(--neg); } .c-mk { color: var(--mark); font-weight: 700; }
+    .code { color: var(--muted); font-size: .85em; font-weight: 500; }
+    .pill, .badge-main, .badge-sub { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .8rem; font-weight: 700;
+             line-height: 1.6; white-space: nowrap; }
+    .pill, .badge-main { background: var(--primary-soft); color: var(--primary); }
+    .pill.up, .badge-sub { background: var(--pos-soft); color: var(--pos); }
+    .pill.down, .pill.dn { background: var(--neg-soft); color: var(--neg); }
+    .win, .pos, .price-tp { color: var(--pos); font-weight: 700; }
+    .lose, .neg, .price-sl { color: var(--neg); font-weight: 700; }
+    .track, .flat { color: var(--warn); font-weight: 700; }
+    .price-buy { font-weight: 700; }
+    .strategy-container { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+    .strategy-card { border-top: 3px solid var(--primary); margin-top: 0; }
+    .strategy-card.alt { border-top-color: var(--pos); }
+    .strategy-card h3 { margin-top: 0; color: var(--primary); } .strategy-card.alt h3 { color: var(--pos); }
+    .strategy-card p, .strategy-card ul { font-size: .9rem; } .strategy-card ul { color: var(--muted); padding-left: 1.2em; }
+
+    /* ===== 表 ===== */
+    .tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin-top: 12px; border: 1px solid var(--border);
+                 border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    th, td { padding: 10px 12px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    th { position: sticky; top: 0; background: var(--surface-2); color: var(--muted); font-weight: 700; font-size: .8rem;
+         letter-spacing: .02em; }
+    th[data-sortable] { cursor: pointer; user-select: none; }
+    th[data-sortable]:after { content: " \2195"; opacity: .45; font-size: .85em; }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr { transition: background-color .15s ease; }
+    tbody tr:hover { background: var(--surface-2); }
+
+    /* ===== チャート ===== */
+    .chart-grid, .pick-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; margin-top: 14px; }
+    .chart-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+                  padding: 14px 14px 12px; min-width: 0; }
+    .chart-card .ttl { font-weight: 700; font-size: 1rem; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+    .chart-card .ttl .res { margin-left: auto; font-size: .85rem; }
+    .chart-card .sub { color: var(--muted); font-size: .8rem; margin: 2px 0 6px; }
+    .chart-card .px { font-size: .85rem; margin: 2px 0 8px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+    .chart-card .px .tp { color: var(--pos); font-weight: 600; } .chart-card .px .sl { color: var(--neg); font-weight: 600; }
+    svg.candles, svg.bars { width: 100%; height: auto; display: block; border-radius: 8px; }
+    svg.candles .bg, svg.bars .bg { fill: var(--chart-bg); }
+    svg .gl { stroke: var(--grid); } svg .ax { fill: var(--muted); }
+    svg.candles .u { fill: var(--up); stroke: var(--up); } svg.candles .d { fill: var(--down); stroke: var(--down); }
+    svg.candles .vu { fill: var(--up); opacity: .4; } svg.candles .vd { fill: var(--down); opacity: .4; }
+    svg .l-tp { stroke: var(--pos); } svg .t-tp { fill: var(--pos); }
+    svg .l-buy { stroke: var(--line-buy); } svg .t-buy { fill: var(--line-buy); }
+    svg .l-sl { stroke: var(--neg); } svg .t-sl { fill: var(--neg); }
+    svg .l-mk { stroke: var(--mark); } svg .t-mk { fill: var(--mark); font-weight: 700; } svg .p-mk { fill: var(--mark); stroke: var(--chart-bg); }
+    svg.bars .b { fill: var(--primary); } svg.bars .b.good { fill: var(--pos); } svg.bars .b.bad { fill: var(--neg); }
+    svg.bars .ref { stroke: var(--warn); } svg.bars .t-ref { fill: var(--warn); } svg.bars .lbl { fill: var(--text); }
+    .chart-none { color: var(--muted); font-size: .85rem; padding: 22px; text-align: center; background: var(--surface-2); border-radius: 8px; }
+    .bars-card { max-width: 560px; }
+    .lazy-chart { width: 100%; background: var(--chart-bg); border-radius: 8px; }
+
+    footer { margin-top: 40px; padding: 20px 16px 36px; text-align: center; font-size: .8rem; color: var(--muted); border-top: 1px solid var(--border); }
+
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+    /* ===== スマホ：表は縦積みカードにする（横スクロールなし） ===== */
     @media (max-width: 640px) {
-      .wrap { padding: 10px; }
-      h1 { font-size: 1.2em; } h2 { font-size: 1.05em; }
-      .nav { gap: 4px; padding: 6px 8px; }
-      .nav a { font-size: 0.8em; padding: 5px 8px; }
-      .tablewrap { overflow-x: visible; }
-      /* 表を縦積みカード化（横スクロール廃止） */
-      table { font-size: 0.92em; box-shadow: none; background: transparent; border-radius: 0; }
+      .wrap { padding: 14px 12px 8px; }
+      h1 { font-size: 1.25rem; } h2 { font-size: 1.06rem; margin-top: 26px; }
+      .brand { display: none; }
+      .nav a { padding: 0 10px; font-size: .84rem; }
+      .tablewrap { overflow-x: visible; border: none; background: transparent; box-shadow: none; }
+      table { font-size: .92rem; }
       thead { position: absolute; left: -9999px; top: -9999px; }
-      table, tbody, tr, td { display: block; width: 100%; box-sizing: border-box; }
-      tr { background: #fff; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.08); margin-bottom: 10px; padding: 4px 12px; }
-      tr:hover { background: #fff; }
-      td { text-align: right; white-space: normal; border-bottom: 1px dashed #eee; padding: 8px 0; padding-left: 44%; position: relative; }
+      table, tbody, tr, td { display: block; width: 100%; }
+      tr { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 10px; padding: 4px 14px; }
+      tbody tr:hover { background: var(--surface); }
+      td { text-align: right !important; white-space: normal; border-bottom: 1px dashed var(--border); padding: 9px 0 9px 44%; position: relative; min-height: 40px; }
       td:last-child { border-bottom: none; }
-      td::before { content: attr(data-label); position: absolute; left: 0; width: 42%; text-align: left; color: #888; font-weight: 600; white-space: normal; }
-      .chart-grid { grid-template-columns: 1fr; gap: 12px; }
-      .strategy-container { grid-template-columns: 1fr; }
+      td::before { content: attr(data-label); position: absolute; left: 0; width: 42%; text-align: left; color: var(--muted); font-weight: 600; font-size: .85rem; white-space: normal; }
+      .chart-grid, .pick-list, .strategy-container { grid-template-columns: 1fr; gap: 12px; }
     }
 </style>
 </head><body>
-<div class="nav"><a href="index.html">📋 今日の候補</a><a href="ipo.html">🚀 IPO注目</a><a href="recent.html">🗓 過去10日の推奨</a><a href="results.html">📈 推奨のその後（実績）</a><a href="rules.html" class="active">🎯 勝率改善ルール</a></div>
-<div class="wrap">
+<nav class="nav" aria-label="ページ"><div class="nav-in"><span class="brand">株ルール研究</span><a href="index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>今日の候補</a><a href="ipo.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></svg>IPO注目</a><a href="recent.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>過去10日の推奨</a><a href="results.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 7l-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></svg>推奨のその後</a><a href="rules.html" class="active" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>勝率改善ルール</a></div></nav>
+<main class="wrap">
 
-<h1>🎯 勝率改善ルール（1か月で+10%）</h1>
-<div class="meta">最終更新 2026-12-02 12:28 ／ データ最終日 2026-12-02 ／ 検証ルール数 累計 50386</div>
+<h1>勝率改善ルール（1か月で+10%）</h1>
+<div class="meta">最終更新 2026-12-02 13:33 ／ データ最終日 2026-12-02 ／ 検証ルール数 累計 51386</div>
 <div class="card strong">
   <div class="name">現在のルール <span class="pill up">勝率 100.0%</span></div>
   <ul><li>20日平均売買代金 >= 5億円</li><li>株価 >= 200円</li><li>20日騰落 <= -10.8%</li><li>グロース以外(プライム・スタンダード)</li><li>同業種で20日騰落-15%以下の銘柄の割合 >= +15%</li><li>売買代金の5日平均/60日平均 <= 1.2</li><li>業種の20日騰落の業種間のばらつき(標準偏差) >= +4%</li><li>売買の回転率(20日平均売買代金/時価総額) >= +1.2%</li><li>市場全体で25日線より上の銘柄の割合 <= 0.35</li><li>埋まっていない上の下窓までの距離(40日・窓なし=9.9) <= +15%</li><li>日経225寄りの度合い(TOPIXを除いた日経225−TOPIXの差への60日感応度) >= 0.25</li><li>同業種で+10%以内に埋まっていない下窓がある銘柄の割合 >= 0.15</li></ul>
@@ -84,6 +163,8 @@
   <div class="tablewrap"><table><thead><tr><th>期間(3分割)</th><th>取引数</th><th>勝率</th><th>平均損益</th></tr></thead>
   <tbody><tr><td>期間1</td><td>39</td><td>100.0%</td><td>10.00%</td></tr><tr><td>期間2</td><td>32</td><td>100.0%</td><td>10.00%</td></tr><tr><td>期間3</td><td>95</td><td>100.0%</td><td>10.00%</td></tr></tbody></table></div>
 </div>
+<h2>期間ごとの勝率（条件なしとの比較）</h2>
+<div class="chart-card bars-card"><svg viewBox="0 0 400 180" class="bars" role="img" aria-label="現在のルールの期間ごとの勝率" xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="400" height="180" class="bg"/><text x="54" y="46" font-size="14" text-anchor="end" class="lbl">期間1</text><rect x="62" y="31" width="203.7" height="20" rx="4" class="b good"/><text x="271.7" y="46" font-size="14" font-weight="700" class="lbl">100.0%<tspan class="ax" font-size="11" font-weight="400"> 取引39</tspan></text><text x="54" y="80" font-size="14" text-anchor="end" class="lbl">期間2</text><rect x="62" y="65" width="203.7" height="20" rx="4" class="b good"/><text x="271.7" y="80" font-size="14" font-weight="700" class="lbl">100.0%<tspan class="ax" font-size="11" font-weight="400"> 取引32</tspan></text><text x="54" y="114" font-size="14" text-anchor="end" class="lbl">期間3</text><rect x="62" y="99" width="203.7" height="20" rx="4" class="b good"/><text x="271.7" y="114" font-size="14" font-weight="700" class="lbl">100.0%<tspan class="ax" font-size="11" font-weight="400"> 取引95</tspan></text><text x="54" y="148" font-size="14" text-anchor="end" class="lbl">全体</text><rect x="62" y="133" width="203.7" height="20" rx="4" class="b good"/><text x="271.7" y="148" font-size="14" font-weight="700" class="lbl">100.0%<tspan class="ax" font-size="11" font-weight="400"> 取引166</tspan></text><line x1="118.5" y1="22" x2="118.5" y2="166" class="ref" stroke-width="1.5" stroke-dasharray="4 3"/><text x="122.5" y="17" font-size="12" class="t-ref">条件なし 27.7%</text></svg></div>
 <h2>勝ちの定義と売買方法</h2>
 <div class="card"><ul>
 <li>シグナル日の<b>終値</b>で条件を判定し、<b>翌営業日の始値</b>で買う</li>
@@ -94,6 +175,7 @@
 <h2>直近データ日（2026-12-02）にルールを満たした銘柄</h2>
 <div class="tablewrap"><table><thead><tr><th>コード</th><th>業種</th><th>終値</th><th>前日比</th><th>20日騰落</th><th>出来高倍率</th></tr></thead>
 <tbody><tr><td colspan=6>該当なし</td></tr></tbody></table></div>
+
 <div class="card"><div class="name">このルールは偶然の当たりではないか？</div>
 <div class="stat">年別・局面ごとの成績、閾値や勝ちの定義をずらしたとき、条件を外したときの変化などの点検結果：
 <a href="robustness.html">採用ルールの点検</a></div></div>
@@ -104,8 +186,8 @@
 混ざる可能性は残ります。手数料・スリッページ・税は未考慮。データの遅延（J-Quantsのプラン）にご注意ください。
 本ページは過去データの統計であり、投資助言ではありません。売買の判断と結果責任は利用者にあります。</div>
 
-<footer><p>© 2026 株式投資自動スクリーニングシステム ／ 投資助言ではありません・自己責任・手数料未考慮</p></footer>
-</div>
+</main>
+<footer>過去データの統計にもとづく情報です。投資助言ではありません。売買の判断と結果責任は利用者にあります（手数料・税は未考慮）。</footer>
 
 <script>
 document.querySelectorAll('table').forEach(function(tbl){
@@ -142,6 +224,17 @@ document.querySelectorAll('table').forEach(function(tbl){
     });
   });
 });
+</script>
+
+<script>
+(function(){
+  var els = document.querySelectorAll('.lazy-chart');
+  function show(el){ var t = el.querySelector('template'); if (t) { el.outerHTML = t.innerHTML; } }
+  if (!('IntersectionObserver' in window)) { els.forEach(show); return; }
+  var io = new IntersectionObserver(function(es){ es.forEach(function(e){ if (e.isIntersecting) { io.unobserve(e.target); show(e.target); } }); },
+                                    { rootMargin: '600px 0px' });
+  els.forEach(function(el){ io.observe(el); });
+})();
 </script>
 
 </body></html>
