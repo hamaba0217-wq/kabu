@@ -3186,6 +3186,34 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
                f"3条件版：{' かつ '.join(fmt_cond(*c) for c in core3)} → 勝率 {pct(rc.get('win'))} 取引数 {rc.get('n', 0)} 週 {wc}", "",
                "| 足した条件 | 勝率 | 取引数 | 取引のあった週 | 最悪期間の勝率 |", "|---|---|---|---|---|"]
         md += [f"| {lbl} | {pct(w)} | {n} | {wk_} | {pct(mn)} |" for w, n, wk_, mn, lbl in rows3[:30]]
+    # 担当2(114周目)：採用ルールは局面5回だけで 100%。簡単な3条件版の局面のうち、採用ルールが「拾った局面」と「拾わなかった局面」の
+    # 成績を並べる。拾わなかった局面がそろって負けているなら、足した条件は主に「勝った局面を選ぶ」役（日付のつまみ食いの疑い）。
+    # 拾わなかった局面にも勝ちが多いなら、足した条件は件数を絞っただけ。情報用（passes() には使わない）
+    if core3:
+        try:
+            t3 = dedup_trades(q, apply(q, core3)).copy()
+            t3["date"] = pd.to_datetime(t3["date"])
+            t3 = t3.sort_values("date")
+            ep3 = (t3["date"].diff().dt.days.fillna(0) > 30).cumsum()
+            e3 = t3.groupby(ep3).agg(start=("date", "min"), end=("date", "max"), n=("win", "size"),
+                                     win=("win", "mean"), pnl=("pnl", "mean"))
+            ad_ = t["date"].to_numpy()
+            e3["n_adopt"] = [int(((ad_ >= r_.start) & (ad_ <= r_.end)).sum()) for r_ in e3.itertuples()]
+            pk_, sk_ = e3[e3["n_adopt"] > 0], e3[e3["n_adopt"] == 0]
+            md += ["", "## 簡単な3条件版の局面のうち、採用ルールが拾った局面と拾わなかった局面（情報用）", "",
+                   "拾わなかった局面がそろって負けていれば、残りの条件は「勝った局面を選ぶ」役（日付のつまみ食いの疑い）。"
+                   "拾わなかった局面でも勝ちが多ければ、残りの条件は件数を絞っただけ。", "",
+                   f"- 3条件版の局面 {len(e3)} 回（局面を等しく数えた勝率 {pct(e3['win'].mean())}）",
+                   f"- 採用ルールが拾った局面 {len(pk_)} 回：3条件版の取引 {int(pk_['n'].sum())} 件・局面均等の勝率 "
+                   f"{pct(pk_['win'].mean() if len(pk_) else None)}・取引の勝率 {pct((pk_['win'] * pk_['n']).sum() / pk_['n'].sum() if len(pk_) else None)}",
+                   f"- 拾わなかった局面 {len(sk_)} 回：3条件版の取引 {int(sk_['n'].sum())} 件・局面均等の勝率 "
+                   f"{pct(sk_['win'].mean() if len(sk_) else None)}・取引の勝率 {pct((sk_['win'] * sk_['n']).sum() / sk_['n'].sum() if len(sk_) else None)}"
+                   f"・勝率50%未満の局面 {int((sk_['win'] < 0.5).sum())} 回", "",
+                   "| 開始 | 終了 | 3条件版の取引数 | 勝率 | 平均損益 | 採用ルールの取引数 |", "|---|---|---|---|---|---|"]
+            for r_ in e3.sort_values("n", ascending=False).head(40).sort_values("start").itertuples():
+                md.append(f"| {r_.start.date()} | {r_.end.date()} | {r_.n} | {pct(r_.win)} | {pct(r_.pnl, 2)} | {r_.n_adopt} |")
+        except Exception as e:
+            md += ["", f"（3条件版の局面の集計は失敗：{e}）"]
     # seeds の局面集中（勝率が高くても少数の局面に偏っていないか）
     try:
         seeds = json.load(open(os.path.join("rules", "seeds.json"), encoding="utf-8")).get("seeds", [])
