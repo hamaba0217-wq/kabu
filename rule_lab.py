@@ -711,7 +711,7 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
     # 仮説(担当2 56周目)：日経225寄りの度合い＝日次騰落を TOPIX ETF の騰落と「日経225 ETF − TOPIX ETF」の騰落の差で
     # 2変数回帰したときの、差への60日の感応度（TOPIXの動きを除いた後も日経225と一緒に動く＝値がさ・先物の影響を受ける銘柄）。
     # 先物・指数の売りで一緒に売られた分は戻りやすいか。nt_dn5：日経225−TOPIX の5日累計の騰落差。ETF の t 終値で確定
-    q["nk_beta"] = q["nt_dn5"] = q["nk_beta120"] = np.nan
+    q["nk_beta"] = q["nt_dn5"] = q["nk_beta120"] = q["nt_vol60"] = q["nk_tail20"] = np.nan
     _e_nk, _e_tp = _etf(q, ["1321", "13210"]), _etf(q, ["1306", "13060"])
     if _e_nk is not None and _e_tp is not None:
         _tr = _e_tp["close"].sort_index().pct_change()
@@ -724,6 +724,11 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
         _den = (_vT * _vS - _cTS ** 2)
         q["nk_beta"] = ((_cRS * _vT - _cRT * _cTS) / _den.where(_den.abs() > 1e-14)).clip(-5, 5)
         q["nt_dn5"] = q["date"].map(_sr.rolling(5, min_periods=5).sum())
+        # 仮説(担当2 136周目)：5年分で日経寄りの上乗せは期間を追って大きくなった（+0/+3/+8pt）。感応度が効くのは
+        # 日経225とTOPIXの差が大きく動く相場のはず。nt_vol60＝差の日次騰落の60日標準偏差（市場全体・t 終値で確定）、
+        # nk_tail20＝日経寄り×差の20日累計（日経寄りの銘柄が差の下げでどれだけ巻き込まれたか。マイナス＝巻き込まれ）
+        q["nt_vol60"] = q["date"].map(_sr.rolling(60, min_periods=40).std())
+        q["nk_tail20"] = q["nk_beta"] * q["date"].map(_sr.rolling(20, min_periods=15).sum())
         # 担当2 60周目：同じ感応度の120日版（手元8か月で 30日・60日・相関版のどれでも効き、120日が最も強かった）
         def _r120(z):
             return z.groupby(gc).transform(lambda w: w.rolling(120, min_periods=80).mean())
@@ -2019,6 +2024,8 @@ GRID = {
     "nk_beta": [(">=", 1.0), (">=", 0.5), ("<=", 0)],
     "nk_beta120": [(">=", 1.0), (">=", 0.5)],
     "nt_dn5": [("<=", -0.01), (">=", 0.01)],
+    "nt_vol60": [(">=", 0.006), (">=", 0.009), ("<=", 0.005)],     # 担当2 136周目（手元8か月は 1.0〜1.2%）
+    "nk_tail20": [("<=", -0.02), ("<=", -0.05), (">=", 0.02)],
     "mkt_rate_corr_chg": [(">=", 0.2), ("<=", -0.2)],
     "mkt_fx_corr60": [(">=", 0.4), (">=", 0.2), ("<=", 0)],
     "mkt_fx_corr_chg": [(">=", 0.2), ("<=", -0.2)],
@@ -2153,6 +2160,8 @@ GRID = {
 
 LABEL = {
     "ret1": "前日比", "ret5": "5日騰落", "ret20": "20日騰落", "ret60": "60日騰落",
+    "nt_vol60": "日経225−TOPIX(ETF)の日次騰落差の60日標準偏差(NTの開きの大きさ)",
+    "nk_tail20": "日経寄りの向かい風(日経寄りの度合い×日経225−TOPIXの20日累計の騰落差)",
     "dev25": "25日線乖離", "dev75": "75日線乖離", "dev200": "200日線乖離", "mkt_dev200": "市場全体の200日線乖離(中央値)", "dev200_rel": "200日線乖離-市場の中央値", "ma_up": "5日線>25日線",
     "from_hi": "52週高値からの位置", "from_lo60": "60日安値からの上昇", "vol20": "20日ボラ(日次)",
     "tv20": "20日平均売買代金", "vratio": "出来高倍率(20日平均比)", "rsi14": "RSI14",
@@ -3450,6 +3459,37 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
         md += ["", "## 検証中の条件の上乗せ（seeds からその条件を外した版との比較）", "",
                "期間別の差＝期間ごとの（足した版の勝率−外した版の勝率）pt（足した版の取引数）。最後の期間だけ大きいものは手元8か月だけで効いている疑い。", "",
                "| 条件 | 外した版の勝率 | 足した版の勝率 | 差 | 最悪期間の勝率 | 元の条件 | 期間別の差 |", "|---|---|---|---|---|---|---|"] + crow
+    # 担当2 136周目：日経寄りの上乗せは期間を追って大きくなった（+0/+3/+8pt）。NT の開きの大きさ（nt_vol60）で取引を3つに分け、
+    # どの地合いで日経寄りが効くかを見る（情報用。開きが大きい時だけ効くなら、相場の型が変わると効き目が薄れる）
+    try:
+        if "nt_vol60" in q.columns and "nk_beta" in q.columns:
+            nrow = []
+            for bl, bc in (("≤-15%×グロース以外×同業種急落", [["ret20", "<=", -0.15], ["mkt_seg", "<=", 2], ["sec_crash", ">=", 0.15]]),
+                           ("同上×回転率≥1.2%", [["ret20", "<=", -0.15], ["mkt_seg", "<=", 2], ["sec_crash", ">=", 0.15], ["turn20", ">=", 0.012]]),
+                           ("同業種急落×ばらつき≥4%×回転率≥1.2%", [["sec_crash", ">=", 0.15], ["xsec_disp20", ">=", 0.04], ["turn20", ">=", 0.012]])):
+                tb = dedup_trades(q, apply(q, bc))
+                nv, kb = q.loc[tb.index, "nt_vol60"], q.loc[tb.index, "nk_beta"]
+                ok_ = nv.notna() & kb.notna()
+                if ok_.sum() < 90:
+                    continue
+                tb, nv, kb = tb[ok_], nv[ok_], kb[ok_]
+                cut_ = np.nanquantile(nv, [1 / 3, 2 / 3])
+                for k_, (lo_, hi_) in enumerate(((-np.inf, cut_[0]), (cut_[0], cut_[1]), (cut_[1], np.inf))):
+                    m_ = (nv > lo_) & (nv <= hi_)
+                    a_, b_ = tb[m_ & (kb >= 0.5)], tb[m_ & (kb < 0.5)]
+                    if not m_.any():
+                        continue
+                    rg_ = f"{lo_ * 100:.2f}%超" if np.isinf(hi_) else (f"{hi_ * 100:.2f}%以下" if np.isinf(lo_) else f"{lo_ * 100:.2f}〜{hi_ * 100:.2f}%")
+                    nrow.append(f"| {bl} | {('小', '中', '大')[k_]}（{rg_}） | "
+                                f"{len(a_)} | {pct(a_['win'].mean() if len(a_) else None)} | {len(b_)} | {pct(b_['win'].mean() if len(b_) else None)} | "
+                                f"{((a_['win'].mean() - b_['win'].mean()) * 100 if len(a_) and len(b_) else float('nan')):+.1f}pt | "
+                                f"{pd.to_datetime(tb.loc[m_, 'date']).dt.year.value_counts().sort_index().to_dict()} |")
+            if nrow:
+                md += ["", "## 日経寄りの効き目と NT の開きの大きさ（5年分。情報用）", "",
+                       "NT の開き＝日経225−TOPIX(ETF)の日次騰落差の60日標準偏差。取引を開きの大きさで3等分し、日経寄り≥0.5 と <0.5 の勝率を比べる。", "",
+                       "| 土台 | NTの開き | 日経寄り≥0.5 取引数 | 勝率 | 日経寄り<0.5 取引数 | 勝率 | 差 | 年別の取引数 |", "|---|---|---|---|---|---|---|---|"] + nrow
+    except Exception as e:
+        md += ["", f"（日経寄りと NT の開きの集計は失敗：{e}）"]
     # 担当2 77周目：研究中の銘柄ごとの要因が、同じ信号日の中でも効くか（買う日の選別でないか）を5年分で確かめる（情報用）
     try:
         SD_BASES = (("20日騰落≤-15%", [["ret20", "<=", -0.15]]),
