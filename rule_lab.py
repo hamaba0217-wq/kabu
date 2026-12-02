@@ -1719,6 +1719,15 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
         q["mg_rel_sec"] = q["mg_long_chg4"] - q["sec_mg_chg4"]                         # 業種に対する買い残の増え方
     else:
         q["mkt_mg_chg4"] = q["sec_mg_chg4"] = q["mg_rel_sec"] = np.nan
+    # 仮説(2026-12-03 担当1 161周目)：回転率の効き（5年分で +4〜5pt）が業種の性質か銘柄の性質かを分ける。
+    # 業種の回転率の中央値・業種に対する倍率、急落前(t-80〜t-21)からの回転率の膨らみ。t 終値で確定
+    if "turn20" in q.columns and "sector" in q.columns:
+        _tn = q["turn20"].where(~q["etf"]) if "etf" in q.columns else q["turn20"]
+        q["sec_turn20"] = _tn.groupby([q["date"], q["sector"]]).transform("median")
+        q["turn_rel_sec"] = q["turn20"] / q["sec_turn20"].where(q["sec_turn20"] > 0)
+        q["turn_exp"] = (q["turn20"] / q["turn_pre"].where(q["turn_pre"] > 0)) if "turn_pre" in q.columns else np.nan
+    else:
+        q["sec_turn20"] = q["turn_rel_sec"] = q["turn_exp"] = np.nan
     # 仮説(担当1 77周目)：①市場全体の売買代金(ETF以外の合計)の5日平均/60日平均＝相場全体の商いの膨らみ（投げ売りの商いか薄商いの下げか）、
     # ②60日高値(終値)からの経過日数＝下げの古さ、③直近5日の下げた日の平均出来高/6〜20日前の下げた日の平均出来高＝売りの枯れ。t 終値で確定
     _tvd = (q["turnover_value"] if "turnover_value" in q.columns else q["close"] * q["volume"]).where(~q["etf"])
@@ -2021,6 +2030,9 @@ GRID = {
     "mg_long_chg12": [(">=", 0.5), (">=", 0.2), ("<=", -0.1)],
     "sec_mg_chg4": [(">=", 0.1), ("<=", 0)],
     "mg_rel_sec": [("<=", -0.1), (">=", 0.2)],
+    "sec_turn20": [(">=", 0.01), (">=", 0.006), ("<=", 0.003)],
+    "turn_rel_sec": [(">=", 2), (">=", 1.3), ("<=", 0.7)],
+    "turn_exp": [(">=", 3), (">=", 2), ("<=", 1.2)],
     "nk_beta": [(">=", 1.0), (">=", 0.5), ("<=", 0)],
     "nk_beta120": [(">=", 1.0), (">=", 0.5)],
     "nt_dn5": [("<=", -0.01), (">=", 0.01)],
@@ -2172,7 +2184,7 @@ LABEL = {
     "boj_next": "日銀の金融政策決定会合の結果が出るまでの営業日数", "boj_prev": "日銀の金融政策決定会合の結果が出てからの営業日数(0=当日)",
     "cb_next": "次の日銀会合・FOMCのどちらか早い方の結果までの営業日数",
     "turn_pre": "急落前(t-80〜t-21日)の平常時の回転率(売買代金/時価総額)",
-    "hol_after": "連休明けからの営業日数(0=連休明け初日)", "mg_short_d": "信用売り残の回転日数(売り残/20日平均出来高)", "mg_long_chg12": "信用買い残の12週変化", "sec_mg_chg4": "業種全体の信用買い残の4週変化(中央値)", "mg_rel_sec": "信用買い残の4週変化−業種の中央値", "ytd_ret": "年初来の騰落(前年末の終値から)", "kurt60": "日次騰落の尖度(60日)",
+    "hol_after": "連休明けからの営業日数(0=連休明け初日)", "mg_short_d": "信用売り残の回転日数(売り残/20日平均出来高)", "mg_long_chg12": "信用買い残の12週変化", "sec_mg_chg4": "業種全体の信用買い残の4週変化(中央値)", "mg_rel_sec": "信用買い残の4週変化−業種の中央値", "sec_turn20": "業種の回転率の中央値(20日平均売買代金/時価総額)", "turn_rel_sec": "回転率の業種の中央値に対する倍率", "turn_exp": "回転率の膨らみ(20日の回転率/急落前の平常時の回転率)", "ytd_ret": "年初来の騰落(前年末の終値から)", "kurt60": "日次騰落の尖度(60日)",
     "dbl_bot": "以前の安値(t-120〜t-21日の最安値)からの距離(二番底)", "crash_days": "20日騰落-15%以下が続いている日数(急落の鮮度)",
     "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数",
     "fomc_next": "FOMCの結果が判明するまでの営業日数", "fomc_prev": "FOMCの結果が判明してからの営業日数",
