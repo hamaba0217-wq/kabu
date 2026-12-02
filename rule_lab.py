@@ -3295,7 +3295,7 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
         srows.append((tt["win"].mean(), len(tt), tt["pnl"].mean(), wk.size, wk.iloc[:3].sum() / len(tt), epn,
                       " かつ ".join(fmt_cond(*c) for c in cs), qw["mean"].mean(), len(qw),
                       (qw5["mean"].min() if len(qw5) else None), b5, spt_, why_,
-                      len(gdw), float(_dm.mean()), float(gdw["size"].max() / len(tt))))
+                      len(gdw), float(_dm.mean()), float(gdw["size"].max() / len(tt)), cs))
         _is = pd.to_datetime(tt["date"]) >= QUICK_FROM
         oos_rows.append((float(tt["win"].mean()), len(tt), int((~_is).sum()),
                          float(tt.loc[~_is, "win"].mean()) if (~_is).any() else None, int(_is.sum()),
@@ -3310,7 +3310,7 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
                "| 勝率 | 取引数 | 平均損益 | 週数 | 上位3週の割合 | 局面の数 | 四半期の勝率 | 四半期数 | 最悪の四半期 | 信号日単位5%点 | 条件 | 各期間(取引数:勝率) | 採用されない理由 | 信号日数 | 信号日均等の勝率 | 最多の1日の割合 |",
                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
         md += [f"| {pct(w)} | {n} | {pct(p, 2)} | {wkn} | {t3*100:.0f}% | {e} | {pct(qm)} | {qn} | {pct(qmin)} | {pct(b5)} | {lbl} | {spt} | {why} | {nd} | {pct(dw)} | {d1*100:.0f}% |"
-               for w, n, p, wkn, t3, e, lbl, qm, qn, qmin, b5, spt, why, nd, dw, d1 in srows]
+               for w, n, p, wkn, t3, e, lbl, qm, qn, qmin, b5, spt, why, nd, dw, d1, *_ in srows]
         # 担当2 118周目：局面が多くても勝率が保たれる版（採用基準 passes() とは別の見方。情報用）。
         # 採用ルールは局面が少ないので、局面・信号日が多く、信号日を等しく数えても高い seeds を並べて比べる
         try:
@@ -3322,6 +3322,17 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
                    "将来の新しい局面での勝率の目安としては、局面の多い版の方が当てになりやすい。", "",
                    "| 信号日均等の勝率 | 勝率 | 取引数 | 信号日数 | 局面の数 | 最悪の四半期 | 平均損益 | 条件 |", "|---|---|---|---|---|---|---|---|"]
             md += [f"| {pct(r[14])} | {pct(r[0])} | {r[1]} | {r[13]} | {r[5]} | {pct(r[9])} | {pct(r[2], 2)} | {r[6]} |" for r in _wide]
+            # 担当2 120周目：上位3つの年別・局面別（局面の多い版が特定の年だけで勝っていないか。情報用）
+            for k_, r in enumerate(_wide[:3], 1):
+                tw_ = dedup_trades(q, apply(q, r[16])).copy()
+                tw_["date"] = pd.to_datetime(tw_["date"])
+                yr_ = tw_.groupby(tw_["date"].dt.year).agg(n=("win", "size"), w=("win", "mean"), p=("pnl", "mean"))
+                tw_ = tw_.sort_values("date")
+                ep_ = tw_.groupby((tw_["date"].diff().dt.days.fillna(0) > 30).cumsum()).agg(
+                    s=("date", "min"), e=("date", "max"), n=("win", "size"), w=("win", "mean"))
+                md += ["", f"- 上位{k_}（{pct(r[14])}・局面{r[5]}回）の年別：" + "、".join(
+                           f"{y} {int(g.n)}件 {pct(g.w)}" for y, g in yr_.iterrows()),
+                       f"  - 局面別：" + "、".join(f"{g.s:%Y-%m}〜{g.e:%m} {int(g.n)}件 {pct(g.w)}" for g in ep_.itertuples())]
         except Exception as e:
             md += ["", f"（局面の多い seeds の集計は失敗：{e}）"]
     try:
