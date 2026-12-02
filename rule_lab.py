@@ -884,6 +884,13 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
     # 仮説(2026-12-02 担当1 141周目)：連続安の後の初めての陽線＝当日上げたとき、その直前の連続下落日数（当日下げた日は0）。売りの一巡を確かめてから入る
     _pds = q.groupby("code", sort=False)["dn_streak"].shift(1)
     q["turn_up"] = _pds.where(q["ret1"] > 0, 0.0).where(q["ret1"].notna() & _pds.notna())
+    # 仮説(2026-12-02 担当1 142周目)：二番底＝終値と以前の安値(t-120〜t-21日の安値の最小)との距離（以前の急落の底で買いが入るか）
+    _plo = q.groupby("code", sort=False)["low"].transform(lambda s: s.shift(21).rolling(100, min_periods=60).min())
+    q["dbl_bot"] = q["close"] / _plo.where(_plo > 0) - 1
+    # 仮説(2026-12-02 担当1 142周目)：個別の急落の鮮度＝20日騰落-15%以下が今日まで続いている日数（0=急落状態でない）
+    _cb = (q["ret20"] <= -0.15).astype(int)
+    _cg = (_cb == 0).groupby(q["code"]).cumsum()
+    q["crash_days"] = _cb.groupby([q["code"], _cg]).cumsum().astype(float).where(q["ret20"].notna())
     # 仮説(2026-11-21 13回目)：ボラの急拡大＝直近5日の日次ボラ/前60日の日次ボラ（t 終値時点で確定）
     sd5 = q.groupby("code", sort=False)["ret1"].transform(lambda s: s.rolling(5, min_periods=5).std())
     sd60 = q.groupby("code", sort=False)["ret1"].transform(lambda s: s.shift(5).rolling(60, min_periods=40).std())
@@ -2105,6 +2112,8 @@ GRID = {
     "boj_next": [("<=", 3), ("<=", 5), (">=", 15)],
     "boj_prev": [("<=", 2), ("<=", 5)],
     "turn_up": [(">=", 3), (">=", 5)],
+    "dbl_bot": [("<=", -0.1), ("<=", 0), (">=", 0), ("<=", 0.05)],
+    "crash_days": [("<=", 2), ("<=", 5), (">=", 10)],
     "qe_days": [("<=", 10), (">=", 30), (">=", 60)],
 }
 
@@ -2118,6 +2127,7 @@ LABEL = {
     "breadth": "値上がり銘柄の割合", "adr25": "騰落レシオ(25日)",
     "lev_z": "個人の強気度(レバETF/インバETF売買代金の偏差)", "rel_sec20": "業種平均に対する20日騰落の差",
     "boj_next": "日銀の金融政策決定会合の結果が出るまでの営業日数", "boj_prev": "日銀の金融政策決定会合の結果が出てからの営業日数(0=当日)",
+    "dbl_bot": "以前の安値(t-120〜t-21日の最安値)からの距離(二番底)", "crash_days": "20日騰落-15%以下が続いている日数(急落の鮮度)",
     "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数",
     "fomc_next": "FOMCの結果が判明するまでの営業日数", "fomc_prev": "FOMCの結果が判明してからの営業日数",
     "cn_ret20": "中国株(上証50 ETF)の20日騰落", "cn_ret5": "中国株(上証50 ETF)の5日騰落",
@@ -2221,7 +2231,7 @@ def fmt_cond(f, op, th):
         return f"{DOW[int(th)]}曜日"
     if f == "dom":
         return f"{lab} {op} {th:g}日"
-    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days"):
+    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "crash_days"):
         return f"{lab} {op} {th:g}日"
     if f == "since_disc":
         return f"{lab} {op} {th:g}日"
