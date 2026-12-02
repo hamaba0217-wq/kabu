@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import glob
 import html
+import re
 import datetime as dt
 import pandas as pd
 
@@ -26,70 +27,146 @@ def _esc(v):
 
 # ---- 両ページ共通のスタイルとメニュー ----------------------------------
 BASE_STYLE = """
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; background: #f8f9fa; color: #333; line-height: 1.6; }
-    .wrap { max-width: 1100px; margin: 0 auto; padding: 16px; }
-    h1 { color: #1a73e8; border-bottom: 2px solid #1a73e8; padding-bottom: 10px; font-size: 1.5em; }
-    h2 { color: #2c3e50; margin-top: 26px; font-size: 1.2em; border-left: 4px solid #1a73e8; padding-left: 10px; }
-    .nav { display: flex; flex-wrap: wrap; gap: 6px; background: #1a73e8; padding: 8px 12px; position: sticky; top: 0; z-index: 10; }
-    .nav a { color: #fff; text-decoration: none; font-weight: 600; font-size: 0.9em; padding: 6px 10px; border-radius: 6px; }
-    .nav a.active { background: rgba(255,255,255,0.25); }
-    .nav a:hover { background: rgba(255,255,255,0.15); }
-    .date-badge { background: #e8f0fe; color: #1a73e8; padding: 5px 12px; border-radius: 4px; font-weight: bold; display: inline-block; margin-bottom: 20px; }
-    .strategy-container { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin-bottom: 30px; }
-    .strategy-card { background: #fff; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.08); padding: 20px; border-top: 4px solid #1a73e8; }
-    .strategy-card.alt { border-top-color: #28a745; }
-    .strategy-card h3 { margin-top: 0; color: #1a73e8; font-size: 1.1em; }
-    .strategy-card.alt h3 { color: #28a745; }
-    .strategy-card p { font-size: 0.9em; margin-bottom: 10px; }
-    .strategy-card ul { font-size: 0.85em; padding-left: 20px; color: #555; }
-    .tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-    table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.08); margin-top: 15px; font-size: 0.9em; }
-    th, td { padding: 11px 13px; text-align: center; border-bottom: 1px solid #eee; white-space: nowrap; }
-    th { background: #1a73e8; color: #fff; font-weight: 600; cursor: pointer; user-select: none; }
-    th[data-sortable]:after { content: " \\2195"; opacity: 0.5; font-size: 0.85em; }
-    tr:hover { background: #f1f3f4; }
-    .badge-main { background: #e8f0fe; color: #1a73e8; padding: 4px 8px; border-radius: 4px; font-weight: bold; font-size: 0.85em; }
-    .badge-sub { background: #e6f4ea; color: #137333; padding: 4px 8px; border-radius: 4px; font-weight: bold; font-size: 0.85em; }
-    .price-buy { font-weight: bold; color: #2c3e50; }
-    .price-tp { font-weight: bold; color: #137333; }
-    .price-sl { font-weight: bold; color: #d93025; }
-    .win { color: #137333; font-weight: bold; }
-    .lose { color: #d93025; font-weight: bold; }
-    .track { color: #8a6d00; font-weight: bold; }
-    .card { background: #fff; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.08); padding: 16px 20px; margin-top: 12px; }
-    .no-data { text-align: center; padding: 40px; color: #666; background: #fff; border-radius: 8px; margin-top: 15px; }
-    .note { color: #888; font-size: 0.82em; margin-top: 16px; }
-    footer { margin-top: 40px; text-align: center; font-size: 0.8em; color: #888; padding-bottom: 30px; }
-    .chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-top: 15px; }
-    .chart-card { background: #fff; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.08); padding: 12px 14px; }
-    .chart-card .ttl { font-weight: 700; color: #2c3e50; font-size: 0.95em; }
-    .chart-card .sub { color: #888; font-size: 0.8em; margin-bottom: 6px; }
-    .chart-card .px { font-size: 0.8em; margin-top: 4px; }
-    .chart-card .px b { color: #2c3e50; } .chart-card .px .tp { color: #137333; } .chart-card .px .sl { color: #d93025; }
-    svg.candles { width: 100%; height: auto; display: block; border: 1px solid #f0f0f0; border-radius: 4px; }
-    .chart-none { color: #999; font-size: 0.85em; padding: 20px; text-align: center; }
-    .pick-list { margin-top: 15px; }
-    .pick-list .chart-card { margin-bottom: 14px; max-width: 640px; }
-    .chart-card .ttl .res { margin-left: 6px; font-size: 0.9em; }
-    .legend { font-size: 0.78em; color: #777; margin: 6px 0 0; }
-    .legend .up { color: #1e88e5; font-weight: 700; } .legend .dn { color: #e53935; font-weight: 700; }
+    /* ===== デザインの基本（色・文字・余白）。端末の設定に合わせて暗い/明るい配色を切り替える ===== */
+    :root {
+      color-scheme: dark light;
+      --bg: #0B1120; --surface: #111A2E; --surface-2: #17223A; --border: #24324D;
+      --text: #E6EAF2; --muted: #9AA8BF; --primary: #6EA8FE; --primary-soft: rgba(110,168,254,.14);
+      --pos: #34D399; --pos-soft: rgba(52,211,153,.14); --neg: #F87171; --neg-soft: rgba(248,113,113,.14);
+      --warn: #FBBF24; --warn-soft: rgba(251,191,36,.14);
+      --up: #4C9BFF; --down: #FF5C5C; --chart-bg: #0E1628; --grid: #1D2942; --mark: #C08BFF; --line-buy: #A3AEC2;
+      --nav-bg: rgba(11,17,32,.92);
+      --radius: 12px; --shadow: 0 1px 2px rgba(0,0,0,.35);
+      --font: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", "Segoe UI", Meiryo, sans-serif;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #F3F5F9; --surface: #FFFFFF; --surface-2: #F1F4F9; --border: #DDE3EC;
+        --text: #0F172A; --muted: #51607A; --primary: #1D4ED8; --primary-soft: rgba(29,78,216,.08);
+        --pos: #047857; --pos-soft: rgba(4,120,87,.09); --neg: #B91C1C; --neg-soft: rgba(185,28,28,.08);
+        --warn: #8A5A00; --warn-soft: rgba(217,119,6,.10);
+        --up: #1E6FE0; --down: #E03A3A; --chart-bg: #FFFFFF; --grid: #EDF1F6; --mark: #7E22CE; --line-buy: #5B6474;
+        --nav-bg: rgba(255,255,255,.94); --shadow: 0 1px 3px rgba(15,23,42,.08);
+      }
+    }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body { font-family: var(--font); margin: 0; background: var(--bg); color: var(--text); line-height: 1.6; font-size: 16px; }
+    a { color: var(--primary); text-underline-offset: 2px; }
+    a:focus-visible, th:focus-visible, summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 20px 16px 8px; }
+    h1 { font-size: 1.45rem; line-height: 1.35; margin: 6px 0 10px; letter-spacing: .01em; }
+    h2 { font-size: 1.15rem; margin: 32px 0 10px; padding-top: 4px; display: flex; align-items: center; gap: 8px; }
+    h2::before { content: ""; width: 4px; height: 1.1em; border-radius: 2px; background: var(--primary); flex: none; }
+    h3 { font-size: 1.02rem; margin: 22px 0 8px; color: var(--text); }
+    b, strong { font-weight: 700; }
+    td, .px, .stat, .card, .meta, .date-badge { font-variant-numeric: tabular-nums; }
+
+    /* ===== 上部メニュー（スマホでは横にスクロール） ===== */
+    .nav { position: sticky; top: 0; z-index: 20; background: var(--nav-bg); backdrop-filter: saturate(160%) blur(10px);
+           -webkit-backdrop-filter: saturate(160%) blur(10px); border-bottom: 1px solid var(--border); }
+    .nav-in { max-width: 1120px; margin: 0 auto; display: flex; align-items: center; gap: 4px; padding: 6px 10px;
+              overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    .nav-in::-webkit-scrollbar { display: none; }
+    .brand { font-weight: 800; font-size: .95rem; color: var(--text); white-space: nowrap; padding: 0 10px 0 4px; margin-right: 4px;
+             border-right: 1px solid var(--border); }
+    .nav a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border-radius: 10px;
+             color: var(--muted); text-decoration: none; font-weight: 600; font-size: .9rem; white-space: nowrap;
+             transition: background-color .2s ease, color .2s ease; }
+    .nav a svg { width: 18px; height: 18px; flex: none; }
+    .nav a:hover { color: var(--text); background: var(--surface-2); }
+    .nav a.active { color: var(--primary); background: var(--primary-soft); }
+
+    /* ===== カード・バッジ・文字 ===== */
+    .date-badge, .meta { display: inline-flex; align-items: center; gap: 6px; background: var(--surface-2); color: var(--muted);
+             border: 1px solid var(--border); padding: 4px 12px; border-radius: 999px; font-size: .85rem; font-weight: 600; margin: 2px 0 14px; }
+    .card, .strategy-card, .no-data { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+             box-shadow: var(--shadow); padding: 16px 18px; margin-top: 12px; }
+    .card.strong { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); background:
+             linear-gradient(180deg, var(--primary-soft), transparent 140px), var(--surface); }
+    .card .name { font-weight: 700; font-size: 1.02rem; margin-bottom: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .card ul { margin: 6px 0; padding-left: 1.2em; } .card li { margin: 3px 0; }
+    .stat { color: var(--text); font-size: .93rem; margin: 6px 0; }
+    .no-data { text-align: center; color: var(--muted); padding: 32px 18px; }
+    .none { color: var(--muted); padding: 12px 0; }
+    .note { color: var(--muted); font-size: .82rem; margin-top: 18px; line-height: 1.7; }
+    .legend { font-size: .82rem; color: var(--muted); margin: 8px 0 0; line-height: 1.8; }
+    .legend .up { color: var(--up); font-weight: 700; } .legend .dn { color: var(--down); font-weight: 700; }
+    .c-buy { color: var(--line-buy); } .c-tp { color: var(--pos); } .c-sl { color: var(--neg); } .c-mk { color: var(--mark); font-weight: 700; }
+    .code { color: var(--muted); font-size: .85em; font-weight: 500; }
+    .pill, .badge-main, .badge-sub { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .8rem; font-weight: 700;
+             line-height: 1.6; white-space: nowrap; }
+    .pill, .badge-main { background: var(--primary-soft); color: var(--primary); }
+    .pill.up, .badge-sub { background: var(--pos-soft); color: var(--pos); }
+    .pill.down, .pill.dn { background: var(--neg-soft); color: var(--neg); }
+    .win, .pos, .price-tp { color: var(--pos); font-weight: 700; }
+    .lose, .neg, .price-sl { color: var(--neg); font-weight: 700; }
+    .track, .flat { color: var(--warn); font-weight: 700; }
+    .price-buy { font-weight: 700; }
+    .strategy-container { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+    .strategy-card { border-top: 3px solid var(--primary); margin-top: 0; }
+    .strategy-card.alt { border-top-color: var(--pos); }
+    .strategy-card h3 { margin-top: 0; color: var(--primary); } .strategy-card.alt h3 { color: var(--pos); }
+    .strategy-card p, .strategy-card ul { font-size: .9rem; } .strategy-card ul { color: var(--muted); padding-left: 1.2em; }
+
+    /* ===== 表 ===== */
+    .tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin-top: 12px; border: 1px solid var(--border);
+                 border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    th, td { padding: 10px 12px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    th { position: sticky; top: 0; background: var(--surface-2); color: var(--muted); font-weight: 700; font-size: .8rem;
+         letter-spacing: .02em; }
+    th[data-sortable] { cursor: pointer; user-select: none; }
+    th[data-sortable]:after { content: " \\2195"; opacity: .45; font-size: .85em; }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr { transition: background-color .15s ease; }
+    tbody tr:hover { background: var(--surface-2); }
+
+    /* ===== チャート ===== */
+    .chart-grid, .pick-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; margin-top: 14px; }
+    .chart-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+                  padding: 14px 14px 12px; min-width: 0; }
+    .chart-card .ttl { font-weight: 700; font-size: 1rem; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+    .chart-card .ttl .res { margin-left: auto; font-size: .85rem; }
+    .chart-card .sub { color: var(--muted); font-size: .8rem; margin: 2px 0 6px; }
+    .chart-card .px { font-size: .85rem; margin: 2px 0 8px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+    .chart-card .px .tp { color: var(--pos); font-weight: 600; } .chart-card .px .sl { color: var(--neg); font-weight: 600; }
+    svg.candles, svg.bars { width: 100%; height: auto; display: block; border-radius: 8px; }
+    svg.candles .bg, svg.bars .bg { fill: var(--chart-bg); }
+    svg .gl { stroke: var(--grid); } svg .ax { fill: var(--muted); }
+    svg.candles .u { fill: var(--up); stroke: var(--up); } svg.candles .d { fill: var(--down); stroke: var(--down); }
+    svg.candles .vu { fill: var(--up); opacity: .4; } svg.candles .vd { fill: var(--down); opacity: .4; }
+    svg .l-tp { stroke: var(--pos); } svg .t-tp { fill: var(--pos); }
+    svg .l-buy { stroke: var(--line-buy); } svg .t-buy { fill: var(--line-buy); }
+    svg .l-sl { stroke: var(--neg); } svg .t-sl { fill: var(--neg); }
+    svg .l-mk { stroke: var(--mark); } svg .t-mk { fill: var(--mark); font-weight: 700; } svg .p-mk { fill: var(--mark); stroke: var(--chart-bg); }
+    svg.bars .b { fill: var(--primary); } svg.bars .b.good { fill: var(--pos); } svg.bars .b.bad { fill: var(--neg); }
+    svg.bars .ref { stroke: var(--warn); } svg.bars .t-ref { fill: var(--warn); } svg.bars .lbl { fill: var(--text); }
+    .chart-none { color: var(--muted); font-size: .85rem; padding: 22px; text-align: center; background: var(--surface-2); border-radius: 8px; }
+    .bars-card { max-width: 560px; }
+    .lazy-chart { width: 100%; background: var(--chart-bg); border-radius: 8px; }
+
+    footer { margin-top: 40px; padding: 20px 16px 36px; text-align: center; font-size: .8rem; color: var(--muted); border-top: 1px solid var(--border); }
+
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+    /* ===== スマホ：表は縦積みカードにする（横スクロールなし） ===== */
     @media (max-width: 640px) {
-      .wrap { padding: 10px; }
-      h1 { font-size: 1.2em; } h2 { font-size: 1.05em; }
-      .nav { gap: 4px; padding: 6px 8px; }
-      .nav a { font-size: 0.8em; padding: 5px 8px; }
-      .tablewrap { overflow-x: visible; }
-      /* 表を縦積みカード化（横スクロール廃止） */
-      table { font-size: 0.92em; box-shadow: none; background: transparent; border-radius: 0; }
+      .wrap { padding: 14px 12px 8px; }
+      h1 { font-size: 1.25rem; } h2 { font-size: 1.06rem; margin-top: 26px; }
+      .brand { display: none; }
+      .nav a { padding: 0 10px; font-size: .84rem; }
+      .tablewrap { overflow-x: visible; border: none; background: transparent; box-shadow: none; }
+      table { font-size: .92rem; }
       thead { position: absolute; left: -9999px; top: -9999px; }
-      table, tbody, tr, td { display: block; width: 100%; box-sizing: border-box; }
-      tr { background: #fff; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.08); margin-bottom: 10px; padding: 4px 12px; }
-      tr:hover { background: #fff; }
-      td { text-align: right; white-space: normal; border-bottom: 1px dashed #eee; padding: 8px 0; padding-left: 44%; position: relative; }
+      table, tbody, tr, td { display: block; width: 100%; }
+      tr { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 10px; padding: 4px 14px; }
+      tbody tr:hover { background: var(--surface); }
+      td { text-align: right !important; white-space: normal; border-bottom: 1px dashed var(--border); padding: 9px 0 9px 44%; position: relative; min-height: 40px; }
       td:last-child { border-bottom: none; }
-      td::before { content: attr(data-label); position: absolute; left: 0; width: 42%; text-align: left; color: #888; font-weight: 600; white-space: normal; }
-      .chart-grid { grid-template-columns: 1fr; gap: 12px; }
-      .strategy-container { grid-template-columns: 1fr; }
+      td::before { content: attr(data-label); position: absolute; left: 0; width: 42%; text-align: left; color: var(--muted); font-weight: 600; font-size: .85rem; white-space: normal; }
+      .chart-grid, .pick-list, .strategy-container { grid-template-columns: 1fr; gap: 12px; }
     }
 """
 
@@ -134,7 +211,8 @@ document.querySelectorAll('table').forEach(function(tbl){
 """
 
 
-def _candles_svg(dfc, buy=None, tp=None, sl=None, months=6, mark_date=None):
+def _candles_svg(dfc, buy=None, tp=None, sl=None, months=6, mark_date=None,
+                 label=None, buy_label="買い", tp_label="利確"):
     """1銘柄の日足ローソク＋出来高棒を SVG で描画（直近~6か月）。
     dfc: code の株価（date, open, high, low, close, volume を含む）。外部JS不使用。
     mark_date: 指定するとその日付（推奨日）に縦線＋買い点の丸印を描く。"""
@@ -155,9 +233,9 @@ def _candles_svg(dfc, buy=None, tp=None, sl=None, months=6, mark_date=None):
     if m == 0:
         return '<div class="chart-none">チャートデータなし</div>'
 
-    W, H = 560.0, 240.0
-    padL, padR, padT, padB = 6.0, 52.0, 8.0, 16.0
-    priceH, gap, volH = 150.0, 12.0, 54.0   # 上=価格 / 下=出来高
+    W, H = 420.0, 236.0   # スマホ幅でも目盛りの文字が読める大きさ
+    padL, padR, padT, padB = 4.0, 58.0, 10.0, 6.0
+    priceH, gap, volH = 160.0, 10.0, 50.0   # 上=価格 / 下=出来高
     priceTop = padT
     priceBot = padT + priceH
     volTop = priceBot + gap
@@ -205,35 +283,34 @@ def _candles_svg(dfc, buy=None, tp=None, sl=None, months=6, mark_date=None):
 
     step = plotW / m
     bw = max(1.2, min(6.0, step * 0.65))
-    up, down = "#1e88e5", "#e53935"  # 陽線=青 / 陰線=赤（＋が青）
+    # 陽線=青 / 陰線=赤（＋が青）。色は CSS（.u / .d）で配色に合わせて決める
 
-    parts = [f'<svg viewBox="0 0 {W:.0f} {H:.0f}" class="candles" '
+    parts = [f'<svg viewBox="0 0 {W:.0f} {H:.0f}" class="candles" role="img" aria-label="{html.escape(label or "株価チャート")}" '
              f'preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">']
-    parts.append(f'<rect x="0" y="0" width="{W:.0f}" height="{H:.0f}" fill="#fff"/>')
+    parts.append(f'<rect x="0" y="0" width="{W:.0f}" height="{H:.0f}" class="bg"/>')
 
     # 価格の補助線・目盛（上・中・下）
     for frac in (0.0, 0.5, 1.0):
         pv = pmax - frac * rng
         yy = y(pv)
         parts.append(f'<line x1="{padL:.1f}" y1="{yy:.1f}" x2="{padL+plotW:.1f}" y2="{yy:.1f}" '
-                     f'stroke="#eee" stroke-width="1"/>')
-        parts.append(f'<text x="{padL+plotW+4:.1f}" y="{yy+3:.1f}" font-size="9" fill="#999">{pv:,.0f}</text>')
+                     f'class="gl" stroke-width="1"/>')
+        parts.append(f'<text x="{padL+plotW+4:.1f}" y="{yy+3:.1f}" font-size="12" class="ax">{pv:,.0f}</text>')
 
     # 出来高の棒グラフ（下段）
     if vol is not None:
         vmax = max([x for x in vol if x == x] or [1.0])
         if vmax <= 0:
             vmax = 1.0
-        parts.append(f'<text x="{padL+plotW+4:.1f}" y="{volTop+8:.1f}" font-size="8" fill="#bbb">出来高</text>')
+        parts.append(f'<text x="{padL+plotW+4:.1f}" y="{volTop+8:.1f}" font-size="11" class="ax">出来高</text>')
         for i in range(m):
             vi = vol[i]
             if not (vi == vi):
                 continue
             bh = (vi / vmax) * volH
             cx = padL + i * step + step / 2.0
-            col = up if (c[i] >= o[i]) else down
-            parts.append(f'<rect x="{cx-bw/2:.1f}" y="{volBot-bh:.1f}" width="{bw:.1f}" height="{bh:.1f}" '
-                         f'fill="{col}" opacity="0.45"/>')
+            col = "vu" if (c[i] >= o[i]) else "vd"
+            parts.append(f'<rect x="{cx-bw/2:.1f}" y="{volBot-bh:.1f}" width="{bw:.1f}" height="{bh:.1f}" class="{col}"/>')
 
     # ローソク（上段）
     for i in range(m):
@@ -241,50 +318,110 @@ def _candles_svg(dfc, buy=None, tp=None, sl=None, months=6, mark_date=None):
         oi, hi, li, ci = o[i], h[i], lo[i], c[i]
         if not (hi == hi and li == li):
             continue
-        col = up if (ci >= oi) else down
-        parts.append(f'<line x1="{cx:.1f}" y1="{y(hi):.1f}" x2="{cx:.1f}" y2="{y(li):.1f}" '
-                     f'stroke="{col}" stroke-width="1"/>')
+        col = "u" if (ci >= oi) else "d"
+        parts.append(f'<line x1="{cx:.1f}" y1="{y(hi):.1f}" x2="{cx:.1f}" y2="{y(li):.1f}" class="{col}" stroke-width="1"/>')
         y1, y2 = y(oi), y(ci)
         top = min(y1, y2); bh = max(0.8, abs(y2 - y1))
-        parts.append(f'<rect x="{cx-bw/2:.1f}" y="{top:.1f}" width="{bw:.1f}" height="{bh:.1f}" fill="{col}"/>')
+        parts.append(f'<rect x="{cx-bw/2:.1f}" y="{top:.1f}" width="{bw:.1f}" height="{bh:.1f}" class="{col}"/>')
 
     # 指値ライン（買い=灰・利確=緑・損切り=赤）
-    def hline(v, color, label):
+    def hline(v, color, text):
         if v is None or not (v == v):
             return
         yy = y(float(v))
         parts.append(f'<line x1="{padL:.1f}" y1="{yy:.1f}" x2="{padL+plotW:.1f}" y2="{yy:.1f}" '
-                     f'stroke="{color}" stroke-width="1" stroke-dasharray="4 3"/>')
-        parts.append(f'<text x="{padL+2:.1f}" y="{yy-2:.1f}" font-size="9" fill="{color}">{label}</text>')
-    hline(tp_d, "#137333", "利確")
-    hline(buy_d, "#5f6368", "買い")
-    hline(sl_d, "#d93025", "損切り")
+                     f'class="l-{color}" stroke-width="1" stroke-dasharray="4 3"/>')
+        parts.append(f'<text x="{padL+2:.1f}" y="{yy-3:.1f}" font-size="12" class="t-{color}">{text}</text>')
+    hline(tp_d, "tp", tp_label)
+    hline(buy_d, "buy", buy_label)
+    hline(sl_d, "sl", "損切り")
 
     # 推奨日の縦線＋買い点の丸印
     if mark_i is not None:
         mx = padL + mark_i * step + step / 2.0
         parts.append(f'<line x1="{mx:.1f}" y1="{priceTop:.1f}" x2="{mx:.1f}" y2="{volBot:.1f}" '
-                     f'stroke="#9c27b0" stroke-width="1.4" stroke-dasharray="3 2"/>')
-        parts.append(f'<text x="{mx+2:.1f}" y="{priceTop+9:.1f}" font-size="9" fill="#9c27b0" font-weight="bold">推奨</text>')
+                     f'class="l-mk" stroke-width="1.4" stroke-dasharray="3 2"/>')
+        parts.append(f'<text x="{mx+3:.1f}" y="{priceTop+11:.1f}" font-size="12" class="t-mk">推奨</text>')
         # 買い値に丸印（＝ここで買った点。推奨日の終値に乗る）
         if buy_d is not None:
-            parts.append(f'<circle cx="{mx:.1f}" cy="{y(buy_d):.1f}" r="3.2" '
-                         f'fill="#9c27b0" stroke="#fff" stroke-width="1"/>')
+            parts.append(f'<circle cx="{mx:.1f}" cy="{y(buy_d):.1f}" r="4" '
+                         f'class="p-mk" stroke-width="1"/>')
 
     parts.append("</svg>")
     return "".join(parts)
 
 
+# メニューのアイコン（線画の SVG。絵文字は使わない）
+_ICONS = {
+    "index": '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/>'
+             '<rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+    "ipo": '<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/>'
+           '<path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/>',
+    "recent": '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    "results": '<path d="M22 7l-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>',
+    "rules": '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+}
+_MENU = [("index", "index.html", "今日の候補"), ("ipo", "ipo.html", "IPO注目"),
+         ("recent", "recent.html", "過去10日の推奨"), ("results", "results.html", "推奨のその後"),
+         ("rules", "rules.html", "勝率改善ルール")]
+
+
 def _nav(active):
-    def cls(p):
-        return ' class="active"' if p == active else ""
-    return (f'<div class="nav">'
-            f'<a href="index.html"{cls("index")}>📋 今日の候補</a>'
-            f'<a href="ipo.html"{cls("ipo")}>🚀 IPO注目</a>'
-            f'<a href="recent.html"{cls("recent")}>🗓 過去10日の推奨</a>'
-            f'<a href="results.html"{cls("results")}>📈 推奨のその後（実績）</a>'
-            f'<a href="rules.html"{cls("rules")}>🎯 勝率改善ルール</a>'
-            f'</div>')
+    links = []
+    for key, href, label in _MENU:
+        on = key == active
+        links.append(f'<a href="{href}"' + (' class="active" aria-current="page"' if on else '') + '>'
+                     f'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+                     f'stroke-linejoin="round" aria-hidden="true">{_ICONS[key]}</svg>{label}</a>')
+    return ('<nav class="nav" aria-label="ページ"><div class="nav-in">'
+            '<span class="brand">株ルール研究</span>' + "".join(links) + '</div></nav>')
+
+
+# 見出しの先頭の絵文字は外す（アイコンは SVG に統一）
+_EMOJI_HEAD = re.compile(r'(<h[1-3][^>]*>)\s*(?:[\U0001F300-\U0001FAFF☀-➿⭐⬆↔-⇿]️?\s*)+')
+# 古い書き方の色指定（明るい背景前提）を、配色に合わせたクラスに置き換える
+_INLINE = [("style=\"color:#5f6368\"", 'class="c-buy"'), ("style='color:#5f6368'", "class='c-buy'"),
+           ("style=\"color:#137333\"", 'class="c-tp"'), ("style='color:#137333'", "class='c-tp'"),
+           ("style=\"color:#d93025\"", 'class="c-sl"'), ("style='color:#d93025'", "class='c-sl'"),
+           ("style=\"color:#9c27b0;font-weight:700\"", 'class="c-mk"'),
+           ("style=\"color:#999;font-size:0.85em\"", 'class="code"'), ("style=\"color:#999\"", 'class="code"'),
+           ("style='color:#999'", "class='code'")]
+
+
+def _clean(body):
+    body = _EMOJI_HEAD.sub(r'\1', body)
+    for o, n in _INLINE:
+        body = body.replace(o, n)
+    return body
+
+
+_SVG_CANDLE = re.compile(r'<svg viewBox="0 0 (\d+) (\d+)" class="candles".*?</svg>', re.S)
+
+
+def _lazy_charts(body, keep=12):
+    n = [0]
+
+    def rep(m):
+        n[0] += 1
+        if n[0] <= keep:
+            return m.group(0)
+        return (f'<div class="lazy-chart" style="aspect-ratio:{m.group(1)}/{m.group(2)}">'
+                f'<template>{m.group(0)}</template></div>')
+    return _SVG_CANDLE.sub(rep, body)
+
+
+LAZY_SCRIPT = """
+<script>
+(function(){
+  var els = document.querySelectorAll('.lazy-chart');
+  function show(el){ var t = el.querySelector('template'); if (t) { el.outerHTML = t.innerHTML; } }
+  if (!('IntersectionObserver' in window)) { els.forEach(show); return; }
+  var io = new IntersectionObserver(function(es){ es.forEach(function(e){ if (e.isIntersecting) { io.unobserve(e.target); show(e.target); } }); },
+                                    { rootMargin: '600px 0px' });
+  els.forEach(function(el){ io.observe(el); });
+})();
+</script>
+"""
 
 
 def _page(title, active, body):
@@ -292,16 +429,79 @@ def _page(title, active, body):
 <html lang="ja"><head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{_esc(title)}</title>
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0B1120" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<title>{_esc(title)}｜株ルール研究</title>
 <style>{BASE_STYLE}</style>
 </head><body>
 {_nav(active)}
-<div class="wrap">
-{body}
-<footer><p>© 2026 株式投資自動スクリーニングシステム ／ 投資助言ではありません・自己責任・手数料未考慮</p></footer>
-</div>
-{SORT_SCRIPT}
+<main class="wrap">
+{_lazy_charts(_clean(body))}
+</main>
+<footer>過去データの統計にもとづく情報です。投資助言ではありません。売買の判断と結果責任は利用者にあります（手数料・税は未考慮）。</footer>
+{SORT_SCRIPT}{LAZY_SCRIPT}
 </body></html>"""
+
+
+# ---- どのページでも使うチャートの部品 ------------------------------------
+def index_quotes(quotes):
+    """株価を銘柄コードごとに分けておく（チャート用）。無ければ None"""
+    if quotes is None or getattr(quotes, "empty", True):
+        return None
+    qs = quotes.copy()
+    qs["code"] = qs["code"].astype(str)
+    return {code: g for code, g in qs.groupby("code")}
+
+
+def find_code(by_code, code):
+    if not by_code:
+        return None
+    code = str(code)
+    for k in (code, code[:4], code + "0"):
+        if k in by_code:
+            return by_code[k]
+    return None
+
+
+def chart_card(title, code="", sub="", px="", svg="", badge=""):
+    return ('<div class="chart-card">'
+            f'<div class="ttl">{title}' + (f' <span class="code">{_esc(code)}</span>' if code else '') +
+            (f'<span class="res">{badge}</span>' if badge else '') + '</div>' +
+            (f'<div class="sub">{sub}</div>' if sub else '') + (f'<div class="px">{px}</div>' if px else '') +
+            f'{svg}</div>')
+
+
+CANDLE_LEGEND = ('<p class="legend"><span class="up">■</span> 陽線（終値≥始値）　<span class="dn">■</span> 陰線（終値&lt;始値）'
+                 '　／ 点線：<span class="c-buy">買い</span>・<span class="c-tp">利確</span>・<span class="c-sl">損切り</span>'
+                 '　／ <span class="c-mk">縦線＝推奨日</span>　／ 下段＝出来高・直近6か月</p>')
+
+
+def bars_svg(items, ref=None, ref_label="基準", title="", fmt=lambda v: f"{v*100:.1f}%"):
+    """横棒グラフ（勝率の比較など）。items=[(ラベル, 値0〜1, 補足)]。ref=比較の線"""
+    items = [(str(l), float(v), str(x or "")) for l, v, x in items if v is not None and v == v]
+    if not items:
+        return '<div class="chart-none">グラフのデータがありません</div>'
+    W, rowH, padL, padR, top = 400.0, 34.0, 62.0, 118.0, 26.0
+    H = top + rowH * len(items) + 18
+    vmax = max([v for _, v, _ in items] + ([ref] if ref else [])) * 1.08 or 1.0
+    plotW = W - padL - padR
+    out = [f'<svg viewBox="0 0 {W:.0f} {H:.0f}" class="bars" role="img" aria-label="{_esc(title or "棒グラフ")}" '
+           f'xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="{W:.0f}" height="{H:.0f}" class="bg"/>']
+    for i, (lab, v, extra) in enumerate(items):
+        y = top + i * rowH
+        w = max(1.0, v / vmax * plotW)
+        cls = "b" if ref is None else ("b good" if v > ref else "b bad")
+        out.append(f'<text x="{padL-8:.0f}" y="{y+20:.0f}" font-size="14" text-anchor="end" class="lbl">{_esc(lab)}</text>')
+        out.append(f'<rect x="{padL:.0f}" y="{y+5:.0f}" width="{w:.1f}" height="20" rx="4" class="{cls}"/>')
+        out.append(f'<text x="{padL+w+6:.1f}" y="{y+20:.0f}" font-size="14" font-weight="700" class="lbl">{_esc(fmt(v))}'
+                   + (f'<tspan class="ax" font-size="11" font-weight="400"> {_esc(extra)}</tspan>' if extra else '') + '</text>')
+    if ref:
+        x = padL + ref / vmax * plotW
+        out.append(f'<line x1="{x:.1f}" y1="{top-4:.0f}" x2="{x:.1f}" y2="{H-14:.0f}" class="ref" stroke-width="1.5" stroke-dasharray="4 3"/>')
+        out.append(f'<text x="{min(x+4, W-130):.1f}" y="{top-9:.0f}" font-size="12" class="t-ref">{_esc(ref_label)} {_esc(fmt(ref))}</text>')
+    out.append('</svg>')
+    return "".join(out)
 
 
 # ---- 今日の候補ページ（index.html）------------------------------------
@@ -473,7 +673,7 @@ def _build_results(tracked, quotes=None):
     return _page("推奨のその後（実績）", "results", "\n".join(body))
 
 
-def _build_recent(tracked, days=10):
+def _build_recent(tracked, days=10, quotes=None):
     """直近10営業日分（推奨日ベース）の推奨を、日付ごとにまとめて表示。実データのみ。"""
     now = dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime("%Y-%m-%d %H:%M")
     body = ['<h1>🗓 過去10日の推奨</h1>',
@@ -499,6 +699,12 @@ def _build_recent(tracked, days=10):
     def num(v):
         return "" if v is None or (isinstance(v, float) and v != v) else v
 
+    def _pc(v):
+        v = num(v)
+        return "—" if v == "" else f"{_esc(v)}%"
+
+    by_code = index_quotes(quotes)
+    body.append(CANDLE_LEGEND)
     for d in recent_dates:
         g = t[t["推奨日"] == d]
         body.append(f'<h2>{_esc(d)}（{len(g)}件）</h2>')
@@ -522,6 +728,20 @@ def _build_recent(tracked, days=10):
                 "</tr>")
         body.append(f'<div class="tablewrap"><table><thead><tr>{thead}</tr></thead>'
                     f'<tbody>{"".join(rows)}</tbody></table></div>')
+        # その日の推奨銘柄のチャート（推奨日を縦線で表示）
+        cards = []
+        for _, r in g.iterrows():
+            res = str(r["結果"])
+            cls = "win" if "利確" in res else ("lose" if "損切り" in res else "track")
+            dfc = find_code(by_code, r["code"])
+            svg = (_candles_svg(dfc, buy=r.get("買い指値"), tp=r.get("利確"), sl=r.get("損切り"),
+                                mark_date=r.get("推奨日"), label=f'{r["銘柄名"]}の株価チャート')
+                   if dfc is not None else '<div class="chart-none">チャート用の株価データがありません</div>')
+            cards.append(chart_card(_esc(r["銘柄名"]), r["code"],
+                                    sub=f'{_esc(r.get("区分", ""))}｜最新 {_pc(r.get("最新時点%"))}・最大 {_pc(r.get("現在まで最大%"))}',
+                                    px=f'<b>買い {r["買い指値"]:,.1f}円</b><span class="tp">利確 {r["利確"]:,.1f}円</span><span class="sl">損切 {r["損切り"]:,.1f}円</span>',
+                                    svg=svg, badge=f'<span class="{cls}">{_esc(res)}</span>'))
+        body.append(f'<div class="chart-grid">{"".join(cards)}</div>')
 
     body.append('<div class="note">※ 買い指値＝推奨日の終値。翌日約定と仮定した実データ追跡。'
                 '利確+10%・損切り-5%は終値ベース、到達順で先に来たほうを結果とします。'
@@ -581,7 +801,7 @@ def generate_web_report(df=None, quotes=None, target_date=None, listed=None):
     # recent.html（過去10日の推奨）
     try:
         with open(os.path.join(DOCS, "recent.html"), "w", encoding="utf-8") as f:
-            f.write(_build_recent(tracked, days=10))
+            f.write(_build_recent(tracked, days=10, quotes=quotes))
         print(f"  docs/recent.html を生成しました")
     except Exception as e:
         import traceback; traceback.print_exc()
@@ -598,7 +818,7 @@ def generate_web_report(df=None, quotes=None, target_date=None, listed=None):
         else:
             today_sig = pd.DataFrame()
             ipo_tracked = ipo_signals.track_signals(quotes) if quotes is not None else pd.DataFrame()
-        body = ipo_signals.build_ipo_body(today_sig, ipo_tracked)
+        body = ipo_signals.build_ipo_body(today_sig, ipo_tracked, quotes=quotes)
         with open(os.path.join(DOCS, "ipo.html"), "w", encoding="utf-8") as f:
             f.write(_page("IPO注目", "ipo", body))
         print(f"  docs/ipo.html を生成しました")

@@ -193,7 +193,16 @@ def track_signals(quotes):
 
 
 # ---------- HTML（本体のみ。外枠/ナビは web_report が付与） ----------
-def build_ipo_body(today_df, tracked):
+def build_ipo_body(today_df, tracked, quotes=None):
+    from web_report import _candles_svg, index_quotes, find_code, chart_card, CANDLE_LEGEND
+    by_code = index_quotes(quotes)
+
+    def _chart(code, **kw):
+        dfc = find_code(by_code, code)
+        if dfc is None:
+            return '<div class="chart-none">チャート用の株価データがありません</div>'
+        return _candles_svg(dfc, **kw)
+
     now = dt.datetime.now(JST).strftime("%Y-%m-%d %H:%M")
     b = ['<h1>🚀 IPO注目（上場3か月以内・ルール点灯）</h1>',
          f'<div class="date-badge">更新: {now}</div>',
@@ -225,6 +234,13 @@ def build_ipo_body(today_df, tracked):
                 "</tr>")
         b.append(f'<div class="tablewrap"><table><thead><tr>{thead}</tr></thead>'
                  f'<tbody>{"".join(rows)}</tbody></table></div>')
+        b.append(CANDLE_LEGEND.replace("利確", "利確+20%").replace("損切り", "損切り-10%"))
+        b.append('<div class="chart-grid">' + "".join(
+            chart_card(_esc(r["企業名"]), r["銘柄コード"], sub=f'{_esc(r["業種"])}｜{_esc(r["分類"])}・上場{r["上場来日数"]}日',
+                       px=f'<b>買い {r["買い指値"]:,}円</b><span class="tp">利確 {r["利確+20%"]:,}円</span><span class="sl">損切 {r["損切り-10%"]:,}円</span>',
+                       svg=_chart(r["銘柄コード"], buy=r["買い指値"], tp=r["利確+20%"], sl=r["損切り-10%"], months=3,
+                                  label=f'{r["企業名"]}の株価チャート'))
+            for _, r in today_df.iterrows()) + '</div>')
     else:
         b.append('<div class="no-data"><p>本日ルールが点灯したIPOはありません。</p></div>')
 
@@ -259,6 +275,18 @@ def build_ipo_body(today_df, tracked):
                 "</tr>")
         b.append(f'<div class="tablewrap"><table><thead><tr>{thead}</tr></thead>'
                  f'<tbody>{"".join(rows)}</tbody></table></div>')
+        recent = t.head(12)
+        b.append(f'<h3>直近{len(recent)}件のチャート</h3>')
+        cards = []
+        for _, r in recent.iterrows():
+            res = str(r["結果"])
+            cls = "win" if "利確" in res else ("lose" if "損切り" in res else "track")
+            cards.append(chart_card(_esc(r["銘柄名"]), r["code"], sub=f'推奨日 {_esc(r["推奨日"])}｜{_esc(r.get("分類", ""))}',
+                                    px=f'<b>買い {r["買い指値"]:,.1f}円</b><span class="tp">利確 {r["利確"]:,.1f}円</span><span class="sl">損切 {r["損切り"]:,.1f}円</span>',
+                                    svg=_chart(r["code"], buy=r["買い指値"], tp=r["利確"], sl=r["損切り"], months=4,
+                                               mark_date=r["推奨日"], label=f'{r["銘柄名"]}の株価チャート'),
+                                    badge=f'<span class="{cls}">{_esc(res)}</span>'))
+        b.append('<div class="chart-grid">' + "".join(cards) + '</div>')
     else:
         b.append('<div class="no-data"><p>まだ記録がありません。点灯が出た日から蓄積されます。</p></div>')
 

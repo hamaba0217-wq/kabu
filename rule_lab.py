@@ -2507,6 +2507,11 @@ def write_top_signals(state, q, last_date):
 
 def splice_top_block(block):
     """欄の HTML を docs/_rule_signals.html に保存し、docs/index.html の該当部分を差し替える"""
+    try:   # サイト共通のデザインに揃える（見出しの絵文字を外し、色はクラスで指定）
+        from web_report import _clean
+        block = _clean(block)
+    except Exception:
+        pass
     open(SIG_HTML, "w", encoding="utf-8").write(block)
     if not os.path.exists(INDEX_HTML):
         return
@@ -2626,6 +2631,33 @@ def write_feature_report(state):
     open(os.path.join("rules", "feature_report.md"), "w", encoding="utf-8").write("\n".join(md))
 
 
+def html_escape(v):
+    from html import escape
+    return escape(str(v))
+
+
+def _listed_names():
+    try:
+        import cache
+        lst = cache.load("listed")
+        if lst is not None and "company_name" in lst.columns:
+            return dict(zip(lst["code"].astype(str), lst["company_name"].astype(str)))
+    except Exception:
+        pass
+    return {}
+
+
+def _split_bars(champ, base):
+    """現ルールの3分割の勝率を横棒で（点線＝条件なしの勝率）"""
+    try:
+        from web_report import bars_svg
+    except Exception:
+        return ""
+    items = [(f"期間{i+1}", s.get("win"), f"取引{s.get('n')}") for i, s in enumerate(champ.get("splits", []))]
+    items.append(("全体", champ.get("win"), f"取引{champ.get('n')}"))
+    return bars_svg(items, ref=base.get("win"), ref_label="条件なし", title="現在のルールの期間ごとの勝率")
+
+
 def write_outputs(state, q, last_date, top=True):
     os.makedirs("rules", exist_ok=True)
     champ = state["champion"]
@@ -2668,6 +2700,23 @@ def write_outputs(state, q, last_date, top=True):
         f"<tr><td>{r.code}</td><td>{r.sector}</td><td>{r.close:,.0f}</td><td>{pct(r.ret1)}</td>"
         f"<td>{pct(r.ret20)}</td><td>{r.vratio:.1f}</td></tr>" for r in sig.itertuples())
     base = state.get("baseline", {})
+    split_bars = _split_bars(champ, base)
+    sig_charts = ""
+    try:
+        from web_report import chart_card, CANDLE_LEGEND
+        names = _listed_names()
+        cards = "".join(
+            chart_card(html_escape(names.get(str(r.code), "")) or html_escape(_code4(r.code)), _code4(r.code),
+                       sub=f"{html_escape(str(r.sector))}｜前日比 {pct(r.ret1)}・20日騰落 {pct(r.ret20)}・出来高倍率 {r.vratio:.1f}",
+                       px=f"<b>終値 {r.close:,.0f}円</b><span class='tp'>+10% {r.close*1.1:,.0f}円</span>",
+                       svg=_chart(q, r.code, float(r.close)))
+            for r in sig.head(12).itertuples())
+        if cards:
+            sig_charts = (CANDLE_LEGEND.replace("買い", "終値（買値の目安）").replace("利確", "+10%（勝ちの水準）")
+                          + f"<div class='chart-grid'>{cards}</div>"
+                          + (f"<div class='note'>チャートは売買代金の大きい順に上位12銘柄。</div>" if len(sig) > 12 else ""))
+    except Exception as e:
+        print("ルールページのチャート作成に失敗:", e)
     body = f"""
 <h1>🎯 勝率改善ルール（1か月で+10%）</h1>
 <div class="meta">最終更新 {state['updated']} ／ データ最終日 {last_date.date()} ／ 検証ルール数 累計 {len(state['tested'])}</div>
@@ -2679,6 +2728,8 @@ def write_outputs(state, q, last_date, top=True):
   <div class="tablewrap"><table><thead><tr><th>期間(3分割)</th><th>取引数</th><th>勝率</th><th>平均損益</th></tr></thead>
   <tbody>{rows_split(champ['splits'])}</tbody></table></div>
 </div>
+<h2>期間ごとの勝率（条件なしとの比較）</h2>
+<div class="chart-card bars-card">{split_bars}</div>
 <h2>勝ちの定義と売買方法</h2>
 <div class="card"><ul>
 <li>シグナル日の<b>終値</b>で条件を判定し、<b>翌営業日の始値</b>で買う</li>
@@ -2689,6 +2740,7 @@ def write_outputs(state, q, last_date, top=True):
 <h2>直近データ日（{last_date.date()}）にルールを満たした銘柄</h2>
 <div class="tablewrap"><table><thead><tr><th>コード</th><th>業種</th><th>終値</th><th>前日比</th><th>20日騰落</th><th>出来高倍率</th></tr></thead>
 <tbody>{sig_rows or '<tr><td colspan=6>該当なし</td></tr>'}</tbody></table></div>
+{sig_charts}
 <div class="card"><div class="name">このルールは偶然の当たりではないか？</div>
 <div class="stat">年別・局面ごとの成績、閾値や勝ちの定義をずらしたとき、条件を外したときの変化などの点検結果：
 <a href="robustness.html">採用ルールの点検</a></div></div>
@@ -3335,6 +3387,15 @@ def write_robust_html():
     except Exception:
         _page = None
     body = _md_to_html(open(ROBUST_MD, encoding="utf-8").read())
+    try:
+        st = json.load(open(STATE, encoding="utf-8"))
+        ch = st["champion"]
+        body = (f"<h2>現在のルールの期間ごとの勝率（過去5年・3分割）</h2>"
+                f"<div class='chart-card bars-card'>{_split_bars(ch, st.get('baseline', {}))}"
+                f"<div class='legend'>緑＝条件なし（点線）より高い期間、赤＝低い期間。全体 勝率 {pct(ch['win'])}・取引数 {ch['n']}</div></div>"
+                + body)
+    except Exception as e:
+        print("点検ページの棒グラフ作成に失敗:", e)
     html = _page("採用ルールの点検", "rules", body) if _page else f"<!doctype html><meta charset=utf-8><body>{body}"
     os.makedirs("docs", exist_ok=True)
     open(ROBUST_HTML, "w", encoding="utf-8").write(html)
