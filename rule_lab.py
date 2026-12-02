@@ -3311,6 +3311,19 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
         md += [f"| {pct(w)} | {n} | {pct(p, 2)} | {wkn} | {t3*100:.0f}% | {e} | {pct(qm)} | {qn} | {pct(qmin)} | {pct(b5)} | {lbl} | {spt} | {why} | {nd} | {pct(dw)} | {d1*100:.0f}% |"
                for w, n, p, wkn, t3, e, lbl, qm, qn, qmin, b5, spt, why, nd, dw, d1 in srows]
+        # 担当2 118周目：局面が多くても勝率が保たれる版（採用基準 passes() とは別の見方。情報用）。
+        # 採用ルールは局面が少ないので、局面・信号日が多く、信号日を等しく数えても高い seeds を並べて比べる
+        try:
+            _wide = sorted([r for r in srows if r[13] >= 30 and r[5] >= 7], key=lambda r: -r[14])[:20]
+            _ad = t.groupby(t["date"].dt.normalize())["win"].mean()
+            md += ["", "## 局面が多くても勝率が保たれる seeds（信号日30日以上・局面7回以上、信号日均等の勝率の高い順、上位20。情報用）", "",
+                   f"比べる相手：採用ルール 勝率 {pct(t['win'].mean())} n={len(t)}・信号日 {len(_ad)} 日・局面 {len(eps)} 回・"
+                   f"信号日均等の勝率 {pct(float(_ad.mean()))}。採用基準（全体勝率が採用ルール+1pt以上）とは別の見方で、"
+                   "将来の新しい局面での勝率の目安としては、局面の多い版の方が当てになりやすい。", "",
+                   "| 信号日均等の勝率 | 勝率 | 取引数 | 信号日数 | 局面の数 | 最悪の四半期 | 平均損益 | 条件 |", "|---|---|---|---|---|---|---|---|"]
+            md += [f"| {pct(r[14])} | {pct(r[0])} | {r[1]} | {r[13]} | {r[5]} | {pct(r[9])} | {pct(r[2], 2)} | {r[6]} |" for r in _wide]
+        except Exception as e:
+            md += ["", f"（局面の多い seeds の集計は失敗：{e}）"]
     try:
         _ct = dedup_trades(q, apply(q, conds))
         _ci = pd.to_datetime(_ct["date"]) >= QUICK_FROM
