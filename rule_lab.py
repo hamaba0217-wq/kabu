@@ -410,6 +410,8 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
     ctx["boj_next"] = np.where(_nx > 70, np.nan, _nx)
     _pv = np.where(_k2 > 0, _ix - _bp[np.maximum(_k2 - 1, 0)], np.nan)                  # 0＝当日に結果が出た
     ctx["boj_prev"] = np.where(_pv > 70, np.nan, _pv)
+    # 仮説(2026-12-02 担当1 156周目)：次の大きな金融行事（日銀会合・FOMC のどちらか早い方）の結果までの営業日数（日程は事前公表）
+    ctx["cb_next"] = pd.concat([pd.Series(ctx["boj_next"], index=ctx.index), pd.Series(ctx["fomc_next"], index=ctx.index)], axis=1).min(axis=1, skipna=True)
     # 仮説(2026-11-22 41回目)：SQ（毎月第2金曜）までの暦日数＝需給の節目、3月・9月末（配当の権利付き最終日）までの暦日数＝
     # 保有期間中に権利落ちを含むか。どちらも暦で事前に決まっているので先読みではない
     def _sq(y, mth):
@@ -2114,6 +2116,7 @@ GRID = {
     "turn_up": [(">=", 3), (">=", 5)],
     "dbl_bot": [("<=", -0.1), ("<=", 0), (">=", 0), ("<=", 0.05)],
     "turn_pre": [(">=", 0.005), (">=", 0.01), ("<=", 0.003)],
+    "cb_next": [("<=", 3), ("<=", 5), (">=", 10)],
     "crash_days": [("<=", 2), ("<=", 5), (">=", 10)],
     "qe_days": [("<=", 10), (">=", 30), (">=", 60)],
 }
@@ -2128,6 +2131,7 @@ LABEL = {
     "breadth": "値上がり銘柄の割合", "adr25": "騰落レシオ(25日)",
     "lev_z": "個人の強気度(レバETF/インバETF売買代金の偏差)", "rel_sec20": "業種平均に対する20日騰落の差",
     "boj_next": "日銀の金融政策決定会合の結果が出るまでの営業日数", "boj_prev": "日銀の金融政策決定会合の結果が出てからの営業日数(0=当日)",
+    "cb_next": "次の日銀会合・FOMCのどちらか早い方の結果までの営業日数",
     "turn_pre": "急落前(t-80〜t-21日)の平常時の回転率(売買代金/時価総額)",
     "dbl_bot": "以前の安値(t-120〜t-21日の最安値)からの距離(二番底)", "crash_days": "20日騰落-15%以下が続いている日数(急落の鮮度)",
     "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数",
@@ -2233,7 +2237,7 @@ def fmt_cond(f, op, th):
         return f"{DOW[int(th)]}曜日"
     if f == "dom":
         return f"{lab} {op} {th:g}日"
-    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "crash_days"):
+    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "crash_days", "cb_next"):
         return f"{lab} {op} {th:g}日"
     if f == "since_disc":
         return f"{lab} {op} {th:g}日"
