@@ -373,6 +373,15 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
     ds = pd.Series(dates, index=dates)
     gapd = (ds.shift(-1) - ds).dt.days
     ctx["hol_next"] = ((gapd >= 4) | ((ctx.index.dayofweek < 4) & (gapd >= 2))).astype(float).where(gapd.notna())
+    # 仮説(2026-12-03 担当1 159周目)：連休明けからの営業日数（0＝連休明け初日。休み中にたまった海外の材料を一度に織り込む売りの後か）。過去の日付だけで決まる
+    _gp = (ds - ds.shift(1)).dt.days
+    _ha = ((_gp >= 4) | ((ctx.index.dayofweek > 0) & (_gp >= 2))).values
+    _cnt, _last = [], None
+    for _i, _f in enumerate(_ha):
+        if _f:
+            _last = _i
+        _cnt.append(np.nan if _last is None else float(_i - _last))
+    ctx["hol_after"] = _cnt
     # 仮説(2026-11-23 担当1 51周目)：FOMC（米連邦公開市場委員会）の結果が判明するまで・判明してからの営業日数。
     # 日程は FRB が事前に公表する定例会合のみ（2020年3月などの臨時会合は事前に分からないので除外）。結果は米国時間の最終日の午後＝日本の翌朝に判明
     _fomc = pd.to_datetime([
@@ -1412,6 +1421,14 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
     _mm = q[["code"]].assign(_ym=_ym).merge(_me[["code", "_ym", "_mc", "_pm_ret"]], on=["code", "_ym"], how="left")
     q["pm_ret"] = _mm["_pm_ret"].values
     q["mtd_ret"] = (q["close"] / _mm["_mc"].values - 1)
+    # 仮説(2026-12-03 担当1 159周目)：年初来騰落（前年末の終値→t）。年末（11〜12月）の損失確定売り（節税売り）で年初来の負け銘柄が売られ、年明けに戻る季節性
+    _yr = q["date"].dt.year
+    _ye = pd.DataFrame({"code": q["code"].values, "_y": _yr.values, "close": q["close"].values}).groupby(["code", "_y"], sort=False)["close"].last().rename("_yc").reset_index()
+    _ye["_y"] = _ye["_y"] + 1        # 翌年から使う（前年末の終値は確定済み）
+    _yy = q[["code"]].assign(_y=_yr.values).merge(_ye, on=["code", "_y"], how="left")
+    q["ytd_ret"] = (q["close"] / _yy["_yc"].values - 1)
+    # 仮説(2026-12-03 担当1 159周目)：日次騰落の尖度(60日)＝ふだんは静かで時々大きく飛ぶ銘柄か（歪度 skew60 とは別の形）
+    q["kurt60"] = q.groupby("code", sort=False)["ret1"].transform(lambda s: s.rolling(60, min_periods=40).kurt())
     # 仮説(53回目12周目 担当1)：値幅制限（東証の制限値幅表）＝前日終値の価格帯ごとの制限値幅の95%以上動いて引けた日数（直近20日）。
     # 分割の調整後の株価なので厳密ではない（目安）。t 終値時点で確定
     _pc = q.groupby("code", sort=False)["close"].shift(1)
@@ -2116,6 +2133,9 @@ GRID = {
     "turn_up": [(">=", 3), (">=", 5)],
     "dbl_bot": [("<=", -0.1), ("<=", 0), (">=", 0), ("<=", 0.05)],
     "turn_pre": [(">=", 0.005), (">=", 0.01), ("<=", 0.003)],
+    "hol_after": [("<=", 0), ("<=", 2), (">=", 10)],
+    "ytd_ret": [("<=", -0.3), ("<=", -0.15), (">=", 0.3)],
+    "kurt60": [(">=", 10), (">=", 5), ("<=", 2)],
     "cb_next": [("<=", 3), ("<=", 5), (">=", 10)],
     "crash_days": [("<=", 2), ("<=", 5), (">=", 10)],
     "qe_days": [("<=", 10), (">=", 30), (">=", 60)],
@@ -2133,6 +2153,7 @@ LABEL = {
     "boj_next": "日銀の金融政策決定会合の結果が出るまでの営業日数", "boj_prev": "日銀の金融政策決定会合の結果が出てからの営業日数(0=当日)",
     "cb_next": "次の日銀会合・FOMCのどちらか早い方の結果までの営業日数",
     "turn_pre": "急落前(t-80〜t-21日)の平常時の回転率(売買代金/時価総額)",
+    "hol_after": "連休明けからの営業日数(0=連休明け初日)", "ytd_ret": "年初来の騰落(前年末の終値から)", "kurt60": "日次騰落の尖度(60日)",
     "dbl_bot": "以前の安値(t-120〜t-21日の最安値)からの距離(二番底)", "crash_days": "20日騰落-15%以下が続いている日数(急落の鮮度)",
     "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数",
     "fomc_next": "FOMCの結果が判明するまでの営業日数", "fomc_prev": "FOMCの結果が判明してからの営業日数",
@@ -2237,7 +2258,7 @@ def fmt_cond(f, op, th):
         return f"{DOW[int(th)]}曜日"
     if f == "dom":
         return f"{lab} {op} {th:g}日"
-    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "crash_days", "cb_next"):
+    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "crash_days", "cb_next", "hol_after"):
         return f"{lab} {op} {th:g}日"
     if f == "since_disc":
         return f"{lab} {op} {th:g}日"
