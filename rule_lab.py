@@ -473,7 +473,7 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
     # 仮説(担当2 51周目)：信用取引週末残高（需給）。急落中に個人が買い増した（信用買い残が増えた）銘柄は戻りの重し、
     # 投げ・追証で買い残が減った銘柄は戻りやすい。週末（金曜）基準の残高は通常2営業日後（火曜）に公表されるが、
     # 連休の週（GW など）は翌週金曜の公表になるため、先読みを避けて基準日+7日から使う
-    q["mg_ratio"] = q["mg_long_chg4"] = q["mg_short_chg4"] = q["mg_long_d"] = np.nan
+    q["mg_ratio"] = q["mg_long_chg4"] = q["mg_short_chg4"] = q["mg_long_d"] = q["mg_short_d"] = q["mg_long_chg12"] = np.nan
     try:
         import cache
         mg = cache.load("margin")
@@ -484,9 +484,10 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
             mg = mg.drop_duplicates(["code", "date"]).sort_values(["code", "date"])
             mg["_l4"] = mg.groupby("code")["long_margin"].shift(4)
             mg["_s4"] = mg.groupby("code")["short_margin"].shift(4)
+            mg["_l12"] = mg.groupby("code")["long_margin"].shift(12)   # 2026-12-03 担当1 160周目
             mg["_avail"] = mg["date"] + pd.Timedelta(days=7)
             mg = mg.drop(columns=["date"]).sort_values("_avail")
-            q = _dropc(q, ["mg_ratio", "mg_long_chg4", "mg_short_chg4", "mg_long_d"])
+            q = _dropc(q, ["mg_ratio", "mg_long_chg4", "mg_short_chg4", "mg_long_d", "mg_short_d", "mg_long_chg12"])
             q = _masof(q, mg, left_on="date", right_on="_avail", by="code", direction="backward",
                               tolerance=pd.Timedelta(days=14))
             q = _sort_cd(q)
@@ -495,7 +496,10 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
             q["mg_long_chg4"] = q["long_margin"] / q["_l4"].where(q["_l4"] > 0) - 1
             q["mg_short_chg4"] = q["short_margin"] / q["_s4"].where(q["_s4"] > 0) - 1
             q["mg_long_d"] = q["long_margin"] / _v20.where(_v20 > 0)
-            q = _dropc(q, ["long_margin", "short_margin", "_l4", "_s4", "_avail"])
+            # 仮説(2026-12-03 担当1 160周目)：売り残の回転日数（売り残/20日平均出来高。大きいほど買い戻しの燃料）と、買い残の12週変化（急落前からの押し目買いの積み上がり）
+            q["mg_short_d"] = q["short_margin"] / _v20.where(_v20 > 0)
+            q["mg_long_chg12"] = q["long_margin"] / q["_l12"].where(q["_l12"] > 0) - 1
+            q = _dropc(q, ["long_margin", "short_margin", "_l4", "_s4", "_l12", "_avail"])
     except Exception as e:
         print(f"[警告] 信用残データなし: {e}")
     # 仮説(2026-11-25 担当1 100周目)：決算期末までの月数（季節性。期末前の配当・株主優待の権利取り、期末後の決算待ち）。
@@ -1706,8 +1710,10 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
     if "mg_long_chg4" in q.columns:
         _mg = q["mg_long_chg4"].where(~q["etf"] & q["mg_long_chg4"].notna() & (q["tv20"] >= 5e8))
         q["mkt_mg_chg4"] = q["date"].map(_mg.groupby(q["date"]).median())
+        q["sec_mg_chg4"] = _mg.groupby([q["date"], q["sector"]]).transform("median")   # 2026-12-03 担当1 160周目：業種ぐるみの買い残の4週変化
+        q["mg_rel_sec"] = q["mg_long_chg4"] - q["sec_mg_chg4"]                         # 業種に対する買い残の増え方
     else:
-        q["mkt_mg_chg4"] = np.nan
+        q["mkt_mg_chg4"] = q["sec_mg_chg4"] = q["mg_rel_sec"] = np.nan
     # 仮説(担当1 77周目)：①市場全体の売買代金(ETF以外の合計)の5日平均/60日平均＝相場全体の商いの膨らみ（投げ売りの商いか薄商いの下げか）、
     # ②60日高値(終値)からの経過日数＝下げの古さ、③直近5日の下げた日の平均出来高/6〜20日前の下げた日の平均出来高＝売りの枯れ。t 終値で確定
     _tvd = (q["turnover_value"] if "turnover_value" in q.columns else q["close"] * q["volume"]).where(~q["etf"])
@@ -2006,6 +2012,10 @@ GRID = {
     "mg_short_chg4": [(">=", 0.5), ("<=", 0)],
     "mg_long_d": [("<=", 2), (">=", 5)],
     "mkt_mg_chg4": [(">=", 0.05), ("<=", 0)],
+    "mg_short_d": [(">=", 1), (">=", 3), ("<=", 0.2)],
+    "mg_long_chg12": [(">=", 0.5), (">=", 0.2), ("<=", -0.1)],
+    "sec_mg_chg4": [(">=", 0.1), ("<=", 0)],
+    "mg_rel_sec": [("<=", -0.1), (">=", 0.2)],
     "nk_beta": [(">=", 1.0), (">=", 0.5), ("<=", 0)],
     "nk_beta120": [(">=", 1.0), (">=", 0.5)],
     "nt_dn5": [("<=", -0.01), (">=", 0.01)],
@@ -2153,7 +2163,7 @@ LABEL = {
     "boj_next": "日銀の金融政策決定会合の結果が出るまでの営業日数", "boj_prev": "日銀の金融政策決定会合の結果が出てからの営業日数(0=当日)",
     "cb_next": "次の日銀会合・FOMCのどちらか早い方の結果までの営業日数",
     "turn_pre": "急落前(t-80〜t-21日)の平常時の回転率(売買代金/時価総額)",
-    "hol_after": "連休明けからの営業日数(0=連休明け初日)", "ytd_ret": "年初来の騰落(前年末の終値から)", "kurt60": "日次騰落の尖度(60日)",
+    "hol_after": "連休明けからの営業日数(0=連休明け初日)", "mg_short_d": "信用売り残の回転日数(売り残/20日平均出来高)", "mg_long_chg12": "信用買い残の12週変化", "sec_mg_chg4": "業種全体の信用買い残の4週変化(中央値)", "mg_rel_sec": "信用買い残の4週変化−業種の中央値", "ytd_ret": "年初来の騰落(前年末の終値から)", "kurt60": "日次騰落の尖度(60日)",
     "dbl_bot": "以前の安値(t-120〜t-21日の最安値)からの距離(二番底)", "crash_days": "20日騰落-15%以下が続いている日数(急落の鮮度)",
     "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数",
     "fomc_next": "FOMCの結果が判明するまでの営業日数", "fomc_prev": "FOMCの結果が判明してからの営業日数",
