@@ -3375,8 +3375,15 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
         md += ["", f"（速報の期間を除いた成績の集計は失敗：{e}）"]
     # 担当2が検証中の条件について、seeds からその条件を外した版との差（その条件の上乗せが5年分でもあるか）
     CHECK = ("disc_share", "mkt_us_corr20", "mkt_us_corr_chg", "mkt_corr_chg", "stop_lo5", "mkt_stop_lo", "xsec_disp_rel60", "xsec_disp_pk10", "xsec_disp_d4",
-             "sec_cap_pk5", "mkt_rate_corr60", "mkt_rate_corr_chg", "mkt_fx_corr_chg", "mg_ratio", "mg_long_chg4", "nk_beta", "ovn20")   # 担当2 48周目：担当1の業種の投げ売り・担当2の金利相関
+             "sec_cap_pk5", "mkt_rate_corr60", "mkt_rate_corr_chg", "mkt_fx_corr_chg", "mg_ratio", "mg_long_chg4", "nk_beta", "ovn20",
+             "boj_next", "cb_next", "fomc_next")   # 担当2 48周目：担当1の業種の投げ売り・担当2の金利相関／132周目：金融行事の暦
     crow = []
+
+    def _psd(rw, ro):   # 担当2 132周目：期間ごとの上乗せ（足した版−外した版）。最後の期間だけ上がる＝見つけた期間だけで効く疑い
+        o_ = []
+        for a_, b_ in zip(rw["splits"], ro["splits"]):
+            o_.append(f"{(a_['win'] - b_['win']) * 100:+.0f}({a_['n']})" if a_["win"] is not None and b_["win"] is not None else "-")
+        return " / ".join(o_)
     for s in seeds:
         cs = [list(c) for c in s.get("conds", [])]
         for j, cnd in enumerate(cs):
@@ -3385,10 +3392,12 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
                 if rw.get("n") and ro.get("n"):
                     crow.append(f"| {fmt_cond(*cnd)} | {pct(ro['win'])} (n={ro['n']}) | {pct(rw['win'])} (n={rw['n']}) | "
                                 f"{(rw['win'] - ro['win']) * 100:+.1f}pt | {min(x['win'] or 0 for x in ro['splits'])*100:.0f}% → "
-                                f"{min(x['win'] or 0 for x in rw['splits'])*100:.0f}% | {' かつ '.join(fmt_cond(*c) for c in cs[:j] + cs[j + 1:])} |")
+                                f"{min(x['win'] or 0 for x in rw['splits'])*100:.0f}% | {' かつ '.join(fmt_cond(*c) for c in cs[:j] + cs[j + 1:])} | "
+                                f"{_psd(rw, ro)} |")
     if crow:
         md += ["", "## 検証中の条件の上乗せ（seeds からその条件を外した版との比較）", "",
-               "| 条件 | 外した版の勝率 | 足した版の勝率 | 差 | 最悪期間の勝率 | 元の条件 |", "|---|---|---|---|---|---|"] + crow
+               "期間別の差＝期間ごとの（足した版の勝率−外した版の勝率）pt（足した版の取引数）。最後の期間だけ大きいものは手元8か月だけで効いている疑い。", "",
+               "| 条件 | 外した版の勝率 | 足した版の勝率 | 差 | 最悪期間の勝率 | 元の条件 | 期間別の差 |", "|---|---|---|---|---|---|---|"] + crow
     # 担当2 77周目：研究中の銘柄ごとの要因が、同じ信号日の中でも効くか（買う日の選別でないか）を5年分で確かめる（情報用）
     try:
         SD_BASES = (("20日騰落≤-15%", [["ret20", "<=", -0.15]]),
