@@ -176,6 +176,7 @@ def _masof(q, right, left_on, right_on, by, direction="backward", **kw):
 
 
 KEEP_RECENT_DAYS = int(os.environ.get("KEEP_RECENT_DAYS", "400"))   # 流動性条件を満たさない行も残す直近の暦日数（チャート・今日の候補・ページ用）
+_FULL_PX = None   # keep_rows で行を除外する前の open/high/close/銘柄番号（行番号どおり。点検欄用）
 
 
 def keep_rows(q, last_date):
@@ -188,6 +189,16 @@ def keep_rows(q, last_date):
     if keep.all():
         return q
     idx = q.index[keep]
+    # 担当2(113周目)：点検欄（買う日をずらす・勝ちの定義を変える・翌朝の窓）は行番号で先の値段を追うので、
+    # 除外前の値段と銘柄を行番号どおりに残す（情報用。採用判定には使わない）。行を除外した 12/01 以降、この欄が取引0件になっていた
+    global _FULL_PX
+    try:
+        if isinstance(q.index, pd.RangeIndex) and q.index.start == 0 and q.index.step == 1:
+            _FULL_PX = {k: q[k].to_numpy(float).copy() for k in ("open", "high", "close")}
+            _FULL_PX["code"] = pd.factorize(q["code"])[0].astype(np.int32)
+    except Exception as e:
+        print("点検用の値段の保存に失敗（点検欄の一部が空になる）:", e)
+        _FULL_PX = None
     data = {}
     for c in list(q.columns):
         data[c] = q[c].to_numpy()[keep]
@@ -2814,13 +2825,18 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
     # 買うのが遅れたら：d 営業日後の始値で買い、そこから HOLD 日（d=1 が本来のルール）。反発の1日に依存していないか
     md += ["", "## 買う日をずらしたとき（d=1 が本来のルール：翌営業日の始値）", "",
            "| 買う日 | 取引数 | 勝率 | 平均損益 |", "|---|---|---|---|"]
-    o, h, c, cd = (q[k].to_numpy() for k in ("open", "high", "close", "code"))
+    # 行番号（index）で先の値段を追う。keep_rows で行を除外していれば除外前の値段を使う（担当2 113周目）
+    if _FULL_PX is not None and len(q) and int(q.index.max()) < len(_FULL_PX["open"]):
+        o, h, c, cd = (_FULL_PX[k] for k in ("open", "high", "close", "code"))
+    else:
+        o, h, c, cd = (q[k].to_numpy() for k in ("open", "high", "close", "code"))
+    NPX = len(o)
 
     def sim(tt, d=1, hold=HOLD, tp=TP):
         w_, p_ = [], []
         for i, code in zip(tt.index.to_numpy(), tt["code"].to_numpy()):
             a, b = i + d, i + d + hold - 1
-            if b >= len(q) or cd[b] != code or not np.isfinite(o[a]) or o[a] <= 0:
+            if b >= NPX or cd[b] != cd[i] or not np.isfinite(o[a]) or o[a] <= 0:
                 continue
             win_ = np.nanmax(h[a:b + 1]) >= o[a] * (1 + tp)
             w_.append(win_)
@@ -2835,7 +2851,7 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
         _cat, _day = [], []
         for i, code in zip(t.index.to_numpy(), t["code"].to_numpy()):
             a, b = i + 1, i + HOLD
-            if b >= len(q) or cd[b] != code or not np.isfinite(o[a]) or o[a] <= 0:
+            if b >= NPX or cd[b] != cd[i] or not np.isfinite(o[a]) or o[a] <= 0:
                 continue
             tg_ = o[a] * (1 + TP)
             hit_ = np.flatnonzero(h[a:b + 1] >= tg_)
@@ -2861,7 +2877,7 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
     try:
         _gp = []
         for i, code in zip(t.index.to_numpy(), t["code"].to_numpy()):
-            _gp.append(o[i + 1] / c[i] - 1 if i + 1 < len(q) and cd[i + 1] == code and c[i] > 0 else np.nan)
+            _gp.append(o[i + 1] / c[i] - 1 if i + 1 < NPX and cd[i + 1] == cd[i] and c[i] > 0 else np.nan)
         _gp = pd.Series(_gp, index=t.index)
         md += ["", "## 翌朝の寄り付きの窓別（信号日の終値→翌日の始値。情報用：判定日には分からない値）", "",
                "| 翌朝の窓 | 取引数 | 勝率 | 平均損益 |", "|---|---|---|---|"]

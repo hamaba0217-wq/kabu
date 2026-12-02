@@ -52,6 +52,22 @@ _ix = open(R.INDEX_HTML, encoding="utf-8").read()
 assert _ix.count(R.SIG_START) == 1 and 'href="rules.html"' in _ix, "トップページの欄・メニューの差し込みに失敗"
 R.robustness_report(q, [["ret20", "<=", -0.1], ["hammer5", ">=", 1]], edges, base, path=os.path.join(tmp, "rb.md"))
 print(open(os.path.join(tmp, "rb.md"), encoding="utf-8").read()[:600])
+# 担当2(113周目)：keep_rows で行を除外した後も、点検欄の「買う日をずらしたとき」が除外前と同じになること
+_rbc = [["ret20", "<=", -0.1]]
+R.robustness_report(q, _rbc, edges, base, path=os.path.join(tmp, "rb_full.md"))
+_q2 = q.copy()
+_q2.loc[_q2.index % 3 == 0, "tv20"] = 0.0       # 3行に1行を流動性不足にして除外させる
+_kr = R.KEEP_RECENT_DAYS
+R.KEEP_RECENT_DAYS = 0
+_q2 = R.keep_rows(_q2, _q2["date"].max())
+R.KEEP_RECENT_DAYS = _kr
+assert len(_q2) < len(q) and R._FULL_PX is not None, "keep_rows の除外・値段の保存が動いていない"
+_rbm = os.path.join(tmp, "rb_kept.md")
+R.robustness_report(_q2, _rbc, edges, base, path=_rbm)
+_kept = [l for l in open(_rbm, encoding="utf-8").read().split("\n") if l.startswith("| 2営業日後")]
+assert _kept and not _kept[0].startswith("| 2営業日後 | 0 |"), f"行の除外後に買う日をずらした集計が0件: {_kept}"
+print("行の除外後の点検欄:", _kept[0])
+R._FULL_PX = None
 missing = [f for f in R.GRID if f not in q.columns]
 print("列が無い要因（本番データでのみ計算されるものは可）:", missing)
 print(f"SMOKE OK 条件{n_ok}個 候補{len(cands)}件 基準勝率{base['win']:.3f}")
