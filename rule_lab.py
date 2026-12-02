@@ -468,6 +468,19 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
             q["disc_ret"] = (q["close"] / q["_pc_disc"] - 1).where(q["since_disc"] <= 20)
             q = _dropc(q, ["_pc_disc"])
             q = _dropc(q, ["last_disc"])
+            # 仮説(2026-12-03 担当1 162周目)：決算発表の遅れ＝直近の発表の「期末→発表日」の日数（遅い発表は悪い知らせが多いという研究がある）。
+            # 予想の修正など期末前の発表（日数<0）や大きく外れた値（>120日）は除き、同じ発表日に複数行あれば最小の日数。発表済みの値だけ（先読みなし）
+            if "period_end" in cache.load("fin").columns:
+                g_ = cache.load("fin")[["code", "disclosed_date", "period_end"]].dropna().copy()
+                g_["code"] = g_["code"].astype(str)
+                g_["disclosed_date"] = pd.to_datetime(g_["disclosed_date"])
+                g_["_lag"] = (g_["disclosed_date"] - pd.to_datetime(g_["period_end"])).dt.days
+                g_ = g_[(g_["_lag"] >= 0) & (g_["_lag"] <= 120)]
+                g_ = g_.groupby(["code", "disclosed_date"], as_index=False)["_lag"].min().sort_values("disclosed_date")
+                q = _masof(q, g_.rename(columns={"disclosed_date": "_dl_d", "_lag": "disc_lag"}),
+                           left_on="date", right_on="_dl_d", by="code", direction="backward")
+                q = _sort_cd(q)
+                q = _dropc(q, ["_dl_d"])
     except Exception as e:
         print(f"[警告] 決算日データなし: {e}")
     # 仮説(担当2 51周目)：信用取引週末残高（需給）。急落中に個人が買い増した（信用買い残が増えた）銘柄は戻りの重し、
@@ -2033,6 +2046,7 @@ GRID = {
     "sec_turn20": [(">=", 0.01), (">=", 0.006), ("<=", 0.003)],
     "turn_rel_sec": [(">=", 2), (">=", 1.3), ("<=", 0.7)],
     "turn_exp": [(">=", 3), (">=", 2), ("<=", 1.2)],
+    "disc_lag": [(">=", 45), (">=", 40), ("<=", 30)],
     "nk_beta": [(">=", 1.0), (">=", 0.5), ("<=", 0)],
     "nk_beta120": [(">=", 1.0), (">=", 0.5)],
     "nt_dn5": [("<=", -0.01), (">=", 0.01)],
@@ -2184,7 +2198,7 @@ LABEL = {
     "boj_next": "日銀の金融政策決定会合の結果が出るまでの営業日数", "boj_prev": "日銀の金融政策決定会合の結果が出てからの営業日数(0=当日)",
     "cb_next": "次の日銀会合・FOMCのどちらか早い方の結果までの営業日数",
     "turn_pre": "急落前(t-80〜t-21日)の平常時の回転率(売買代金/時価総額)",
-    "hol_after": "連休明けからの営業日数(0=連休明け初日)", "mg_short_d": "信用売り残の回転日数(売り残/20日平均出来高)", "mg_long_chg12": "信用買い残の12週変化", "sec_mg_chg4": "業種全体の信用買い残の4週変化(中央値)", "mg_rel_sec": "信用買い残の4週変化−業種の中央値", "sec_turn20": "業種の回転率の中央値(20日平均売買代金/時価総額)", "turn_rel_sec": "回転率の業種の中央値に対する倍率", "turn_exp": "回転率の膨らみ(20日の回転率/急落前の平常時の回転率)", "ytd_ret": "年初来の騰落(前年末の終値から)", "kurt60": "日次騰落の尖度(60日)",
+    "hol_after": "連休明けからの営業日数(0=連休明け初日)", "mg_short_d": "信用売り残の回転日数(売り残/20日平均出来高)", "mg_long_chg12": "信用買い残の12週変化", "sec_mg_chg4": "業種全体の信用買い残の4週変化(中央値)", "mg_rel_sec": "信用買い残の4週変化−業種の中央値", "sec_turn20": "業種の回転率の中央値(20日平均売買代金/時価総額)", "turn_rel_sec": "回転率の業種の中央値に対する倍率", "turn_exp": "回転率の膨らみ(20日の回転率/急落前の平常時の回転率)", "disc_lag": "直近の決算発表の遅れ(期末から発表日までの日数)", "ytd_ret": "年初来の騰落(前年末の終値から)", "kurt60": "日次騰落の尖度(60日)",
     "dbl_bot": "以前の安値(t-120〜t-21日の最安値)からの距離(二番底)", "crash_days": "20日騰落-15%以下が続いている日数(急落の鮮度)",
     "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数",
     "fomc_next": "FOMCの結果が判明するまでの営業日数", "fomc_prev": "FOMCの結果が判明してからの営業日数",
@@ -2289,7 +2303,7 @@ def fmt_cond(f, op, th):
         return f"{DOW[int(th)]}曜日"
     if f == "dom":
         return f"{lab} {op} {th:g}日"
-    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "crash_days", "cb_next", "hol_after"):
+    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "crash_days", "cb_next", "hol_after", "disc_lag"):
         return f"{lab} {op} {th:g}日"
     if f == "since_disc":
         return f"{lab} {op} {th:g}日"
