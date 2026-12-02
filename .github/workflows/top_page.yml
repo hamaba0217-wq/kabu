@@ -17,56 +17,63 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 50
+      # PC から 7:38・15:38 に手動起動（workflow_dispatch）で時刻どおりに更新する。
+      # GitHub の定時実行は数時間遅れることがあるので予備。直近5時間以内にトップページを更新済みなら何もしない
+      - name: 重複よけ（定時実行のときだけ）
+        id: guard
+        run: |
+          last=$(git log -1 --author=top-page-bot --format=%ct -- docs/index.html || echo 0)
+          now=$(date +%s)
+          if [ "${{ github.event_name }}" = "schedule" ] && [ -n "$last" ] && [ $((now - last)) -lt 18000 ]; then
+            echo "直近 $(( (now-last)/60 )) 分前に更新済みのため、この定時実行は何もしません"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-python@v6
+        if: steps.guard.outputs.skip != 'true'
         with:
           python-version: '3.11'
-      - run: |
+      - if: steps.guard.outputs.skip != 'true'
+        run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install yfinance jquants-api-client
       - uses: actions/cache/restore@v4
+        if: steps.guard.outputs.skip != 'true'
         with:
           path: data
           key: rule-lab-data-${{ github.run_id }}
           restore-keys: rule-lab-data-
       - name: データ取得（差分）
+        if: steps.guard.outputs.skip != 'true'
         run: python -u fetch_data.py
         env:
           JQUANTS_API_KEY: ${{ secrets.JQUANTS_API_KEY }}
           FETCH_MINUTES: '20'
       - uses: actions/cache/save@v4
-        if: always()
+        if: always() && steps.guard.outputs.skip != 'true'
         with:
           path: data
           key: rule-lab-data-${{ github.run_id }}
       - name: 今日の候補・実績ページ
+        if: steps.guard.outputs.skip != 'true'
         run: python web_report.py
         env:
           JQUANTS_API_KEY: ${{ secrets.JQUANTS_API_KEY }}
           LIGHT_MODE: "1"
       - name: 勝率の高い順 上位10銘柄・海外市場・チャート（トップページの欄）
+        if: steps.guard.outputs.skip != 'true'
         # 2026-12-01：5年分の特徴量の作り直し（--page-only）はメモリ16GBの限界近く（山 約12GB）で runner が止まった（12/1 04:31 開始の回）。
         # 毎時のルール探索が作った欄の下書き rules/top_block.html を貼るだけにする（欄の中にデータ日が出る）
         run: python -u rule_lab.py --splice-top
       - name: 保存（毎時のルール探索と同時に push しても失敗しないよう、取り込んでから push）
+        if: steps.guard.outputs.skip != 'true'
         run: |
           git config user.name "top-page-bot"
           git config user.email "top-page-bot@users.noreply.github.com"
           git add -A docs rules history
           git commit -m "トップページ更新（今日の候補・上位10銘柄）" || exit 0
-          for i in 1 2 3; do
-            git pull --rebase -X theirs origin main && git push origin HEAD:main && break
-            sleep 15
-          done
-      # 別枠テーマA（当日14時ごろ買う。前場データが無いので当日終値で代用）の5年分の比較。ページの保存の後に行うので、トップページの更新は遅れない。
-      # 失敗してもトップページには影響しない（continue-on-error）
-      - name: 別枠テーマA（当日買い vs 翌朝買い）の5年分の比較
-        continue-on-error: true
-        timeout-minutes: 30
-        run: |
-          python -u intraday_lab.py
-          git add rules/intraday_report.md
-          git commit -m "別枠テーマA：当日買い vs 翌朝買いの比較（5年分）" || exit 0
           for i in 1 2 3; do
             git pull --rebase -X theirs origin main && git push origin HEAD:main && break
             sleep 15

@@ -16,7 +16,8 @@
 | 研究の記録 | rules/research_log.md | 研究担当のAIが追記 |
 | 速報（PCの手元データ・短期間）で仮説をすぐ確かめる | quick_lab.py → rules/quick_report.md | PCの研究担当（data/ がある環境のみ） |
 | 有望な組み合わせを Actions に優先検証させる | rules/seeds.json | 研究担当が追記。rule_lab.py が最優先で検証 |
-| トップページ（今日の候補・勝率の高い順 上位10銘柄・海外市場・チャート） | web_report.py ＋ rule_lab.py --page-only → docs/index.html | GitHub Actions `top_page.yml`（平日 朝8時・16時。利用者指定。毎時の rule_lab はトップの欄を変えない） |
+| トップページ（今日の候補・勝率の高い順 上位10銘柄・海外市場・チャート） | web_report.py ＋ rule_lab.py --splice-top（毎時の rule_lab が作った下書き rules/top_block.html を貼る）→ docs/index.html | GitHub Actions `top_page.yml`。利用者指定で平日 朝8時・16時だけ。GitHub の定時実行は数時間遅れるので、PC の定期タスク kabu-page-trigger が 7時台・15時台に rule_lab.yml → top_page.yml の順に起動する。定時実行は予備（直近5時間に更新済みなら何もしない） |
+| 別枠テーマA（当日買い vs 翌朝買い） | intraday_lab.py → rules/intraday_report.md | GitHub Actions `intraday.yml`（平日 深夜2:40。トップページの実行から分けた＝メモリ不足でトップまで失敗扱いになったため） |
 
 **勝ちの定義（利用者指定・変更禁止）**：シグナル翌営業日の始値で買い、20営業日以内に高値が+10%に届けば勝ち。届かなければ20営業日目の終値で売る。
 
@@ -40,6 +41,7 @@
    - push すると Actions の待機中の実行は新しいものに置き換わるが、実行中のものは取り消されない。
 6. rules/research_log.md の先頭に追記：日時、結果の解釈（数値を引用）、追加した仮説と理由、状態「結果待ち」。
 7. コミットして main に push（`git pull --rebase` してから）。macro_snapshot.csv（PCで取得した外部指標の保存版。Actions は FRED に繋がらないことがあるためこれで補う）が更新されていれば一緒にコミットする。main に push できない環境では `claude/research-日付` ブランチに push し、報告で「main への取り込みが必要」と伝える（自動では取り込まれない）。
+   - **PC では push の後に `bash /c/Users/montb/kabu-tools/dispatch.sh rule_lab.yml` を実行**して、ルール探索をすぐ走らせる（GitHub の毎時の定時実行は1日数回しか動かないため。待機中・実行中なら何もしない）。これで docs/rules.html とトップの欄の下書きが新しくなる。
 8. 最後に日本語で2〜3行の報告。
 
 ## 利用者の追加テーマ（2026-11-24・別枠の研究。上の勝ちの定義・採用基準は変えない）

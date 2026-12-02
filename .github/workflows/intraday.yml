@@ -1,0 +1,41 @@
+name: Intraday Lab (別枠テーマA：当日買い vs 翌朝買い)
+# 利用者の追加テーマA（当日14時ごろ買う。前場データが無いので当日終値で代用）の5年分の比較。
+# 2026-12-02：トップページの更新（top_page.yml）の中で動かすと、メモリ不足で runner ごと止まりトップページの実行まで失敗扱いになったため、別の実行に分けた。
+on:
+  schedule:
+    - cron: '40 17 * * 0-4'   # 月〜金の深夜 2:40（日本時間）。急ぎではないので1日1回
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: intraday-lab
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: rule-lab-data-${{ github.run_id }}
+          restore-keys: rule-lab-data-
+      - name: 当日買い vs 翌朝買いの比較（5年分）
+        run: python -u intraday_lab.py
+      - name: 保存
+        run: |
+          git config user.name "intraday-lab-bot"
+          git config user.email "intraday-lab-bot@users.noreply.github.com"
+          git add rules/intraday_report.md
+          git commit -m "別枠テーマA：当日買い vs 翌朝買いの比較（5年分）" || exit 0
+          for i in 1 2 3; do
+            git pull --rebase -X theirs origin main && git push origin HEAD:main && break
+            sleep 15
+          done
