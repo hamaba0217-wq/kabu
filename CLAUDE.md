@@ -14,7 +14,7 @@
 | 動作テスト（架空データ・APIキー不要） | smoke_rule_lab.py | 変更したら必ず |
 | 結果 | rules/state.json, rules/RULES.md, rules/feature_report.md, docs/rules.html | Actions が push |
 | 研究の記録 | rules/research_log.md | 研究担当のAIが追記 |
-| 速報（PCの手元データ・短期間）で仮説をすぐ確かめる | quick_lab.py → rules/quick_report.md | PCの研究担当（data/ がある環境のみ） |
+| 速報（PCの手元データ・短期間）で仮説をすぐ確かめる | quick_lab.py → rules/quick_report.md（末尾に「5年分との食い違い」欄：速報だけで効く要因の目安） | PCの研究担当（data/ がある環境のみ） |
 | 有望な組み合わせを Actions に優先検証させる | rules/seeds.json | 研究担当が追記。rule_lab.py が最優先で検証 |
 | トップページ（今日の候補・勝率の高い順 上位10銘柄・海外市場・チャート） | web_report.py ＋ rule_lab.py --splice-top（毎時の rule_lab が作った下書き rules/top_block.html を貼る）→ docs/index.html | GitHub Actions `top_page.yml`。利用者指定で平日 朝8時・16時だけ。GitHub の定時実行は数時間遅れるので、PC の定期タスク kabu-page-trigger が 7時台・15時台に rule_lab.yml → top_page.yml の順に起動する。定時実行は予備（直近5時間に更新済みなら何もしない） |
 | 別枠テーマA（当日買い vs 翌朝買い） | intraday_lab.py → rules/intraday_report.md | GitHub Actions `intraday.yml`（平日 深夜2:40。トップページの実行から分けた＝メモリ不足でトップまで失敗扱いになったため） |
