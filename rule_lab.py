@@ -1686,8 +1686,15 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
             _gm = _r.where(q["mkt_seg"] == 3).groupby(q["date"]).median()
             _pm = _r.where(q["mkt_seg"] == 1).groupby(q["date"]).median()
             q[_nm] = q["date"].map(_gm - _pm)
+        # 仮説(2026-12-03 担当1 174周目)：売買代金に占めるグロース市場の割合（5日平均）の60日平均からの比。個人の投機熱の代わり
+        # （高い＝小型株の値幅取りが盛ん、低い＝個人が手を引いている）。t 終値で確定
+        _tvg = q["turnover_value"] if "turnover_value" in q.columns else q["close"] * q["volume"]
+        _tall = _tvg.where(q["mkt_seg"].notna()).groupby(q["date"]).sum().sort_index()
+        _tg = _tvg.where(q["mkt_seg"] == 3).groupby(q["date"]).sum().reindex(_tall.index)
+        _gs = (_tg / _tall.replace(0, np.nan)).rolling(5, min_periods=4).mean()
+        q["grw_tv_rel"] = q["date"].map(_gs / _gs.rolling(60, min_periods=40).mean() - 1)
     else:
-        q["grw_sp20"] = q["grw_sp5"] = np.nan
+        q["grw_sp20"] = q["grw_sp5"] = q["grw_tv_rel"] = np.nan
     _ud = pd.Series(pd.to_datetime(q["date"].unique())).sort_values()
     _me = _ud + pd.offsets.MonthEnd(0)
     _bl = np.busday_count((_ud + pd.Timedelta(days=1)).values.astype("datetime64[D]"), (_me + pd.Timedelta(days=1)).values.astype("datetime64[D]"))
@@ -2336,6 +2343,7 @@ GRID = {
     "tv_conc": [(">=", 0.3), ("<=", 0.2)],
     "nfp_days": [("<=", 3), ("<=", 7), (">=", 21)],
     "sec_pbr_rel": [("<=", -0.3), (">=", 0.3)],
+    "grw_tv_rel": [(">=", 0.15), ("<=", -0.15)],
     "sec_opy_rel": [(">=", 0.02), ("<=", -0.02)],
     "tv_conc_chg20": [(">=", 0.03), ("<=", -0.03)],
     "shooting5": [(">=", 3), (">=", 2), ("<=", 0)],
@@ -2361,7 +2369,7 @@ LABEL = {
     "turn_pre": "急落前(t-80〜t-21日)の平常時の回転率(売買代金/時価総額)",
     "hol_after": "連休明けからの営業日数(0=連休明け初日)", "mg_short_d": "信用売り残の回転日数(売り残/20日平均出来高)", "mg_long_chg12": "信用買い残の12週変化", "sec_mg_chg4": "業種全体の信用買い残の4週変化(中央値)", "mg_rel_sec": "信用買い残の4週変化−業種の中央値", "sec_turn20": "業種の回転率の中央値(20日平均売買代金/時価総額)", "turn_rel_sec": "回転率の業種の中央値に対する倍率", "turn_exp": "回転率の膨らみ(20日の回転率/急落前の平常時の回転率)", "disc_lag": "直近の決算発表の遅れ(期末から発表日までの日数)", "ytd_ret": "年初来の騰落(前年末の終値から)", "kurt60": "日次騰落の尖度(60日)",
     "dbl_bot": "以前の安値(t-120〜t-21日の最安値)からの距離(二番底)", "crash_days": "20日騰落-15%以下が続いている日数(急落の鮮度)",
-    "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数", "pen_days": "年金支給日(偶数月15日)までの暦日数", "bank_sp20": "銀行株−それ以外の20日騰落の差(中央値)", "bank_sp5": "銀行株−それ以外の5日騰落の差(中央値)", "jgb10y_chg5": "日本10年国債金利の5日変化(%pt・前日)", "jgb10y_chg60": "日本10年国債金利の60日変化(%pt・前日)", "re_sp20": "不動産株−それ以外の20日騰落の差(中央値)", "jgb2y_chg5": "日本2年国債金利の5日変化(%pt・前日)", "shadow_hi": "上ヒゲの長さ/株価", "tv_conc": "売買代金の上位20銘柄への集中度(市場全体)", "nfp_days": "米雇用統計(毎月第1金曜)までの暦日数", "sec_pbr_rel": "業種のPBR中央値/市場のPBR中央値(対数)", "sec_opy_rel": "業種の予想営業利益利回りの中央値−市場の中央値", "tv_conc_chg20": "売買代金の上位20銘柄への集中度−20日平均", "shooting5": "直近5日で上ヒゲ≥2%の日数", "stress_n": "市場全体のストレスの同時発生数(ディフェンシブ逃避・夜間の下げ・製造業の不振・指数の下落・金利の低下の5つ)", "stress_off": "市場全体のストレス数−直近10日の最大(マイナス=和らぎ始め)", "jgb_slope_chg5": "日本国債 10年-2年金利差の5日変化(%pt・前日)",
+    "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数", "pen_days": "年金支給日(偶数月15日)までの暦日数", "bank_sp20": "銀行株−それ以外の20日騰落の差(中央値)", "bank_sp5": "銀行株−それ以外の5日騰落の差(中央値)", "jgb10y_chg5": "日本10年国債金利の5日変化(%pt・前日)", "jgb10y_chg60": "日本10年国債金利の60日変化(%pt・前日)", "re_sp20": "不動産株−それ以外の20日騰落の差(中央値)", "jgb2y_chg5": "日本2年国債金利の5日変化(%pt・前日)", "shadow_hi": "上ヒゲの長さ/株価", "tv_conc": "売買代金の上位20銘柄への集中度(市場全体)", "nfp_days": "米雇用統計(毎月第1金曜)までの暦日数", "sec_pbr_rel": "業種のPBR中央値/市場のPBR中央値(対数)", "grw_tv_rel": "売買代金に占めるグロース市場の割合(5日平均)の60日平均比", "sec_opy_rel": "業種の予想営業利益利回りの中央値−市場の中央値", "tv_conc_chg20": "売買代金の上位20銘柄への集中度−20日平均", "shooting5": "直近5日で上ヒゲ≥2%の日数", "stress_n": "市場全体のストレスの同時発生数(ディフェンシブ逃避・夜間の下げ・製造業の不振・指数の下落・金利の低下の5つ)", "stress_off": "市場全体のストレス数−直近10日の最大(マイナス=和らぎ始め)", "jgb_slope_chg5": "日本国債 10年-2年金利差の5日変化(%pt・前日)",
     "fomc_next": "FOMCの結果が判明するまでの営業日数", "fomc_prev": "FOMCの結果が判明してからの営業日数",
     "cn_ret20": "中国株(上証50 ETF)の20日騰落", "cn_ret5": "中国株(上証50 ETF)の5日騰落",
     "cu_ret20": "銅(ETF)の20日騰落", "cu_ret5": "銅(ETF)の5日騰落", "cu_au20": "銅/金の比の20日変化(対数)",
