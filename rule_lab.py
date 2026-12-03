@@ -388,6 +388,21 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
     # 仮説(2026-12-02 担当1 141周目)：四半期末(3・6・9・12月末)までの暦日数（機関投資家の期末の持ち高調整・益出し売りの前後。暦で決まるので先読みではない）
     _qe = pd.DatetimeIndex(dates).to_period("Q").end_time.normalize()
     ctx["qe_days"] = (_qe - pd.DatetimeIndex(dates)).days.astype(float)
+    # 仮説(2026-12-03 担当1 163周目)：公的年金の支給日(偶数月15日。土日なら直前の金曜)までの暦日数。
+    # 高齢の個人投資家の手元資金が入る日の前後で、押し目買いの資金が出るか。暦で決まるので先読みではない
+    _pd = []
+    for _t in pd.DatetimeIndex(dates):
+        _c = []
+        for _k in range(0, 3):
+            _y, _m = _t.year, _t.month + _k * 2 - (_t.month % 2)
+            _y += (_m - 1) // 12
+            _m = (_m - 1) % 12 + 1
+            _d = pd.Timestamp(year=_y, month=_m, day=15)
+            if _d.dayofweek >= 5:
+                _d -= pd.Timedelta(days=_d.dayofweek - 4)
+            _c.append(_d)
+        _pd.append(min((_d - _t.normalize()).days for _d in _c if _d >= _t.normalize()))
+    ctx["pen_days"] = np.array(_pd, dtype=float)
     # 仮説(2026-11-21 9回目)：連休前＝次の営業日までの暦日数（取引所の休日は事前に公表されているので先読みではない）
     ds = pd.Series(dates, index=dates)
     gapd = (ds.shift(-1) - ds).dt.days
@@ -1323,8 +1338,14 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
             _a = q[f"ret{_w}"].where(q["is_def"] == 1).groupby(q["date"]).transform("median")
             _b = q[f"ret{_w}"].where(q["is_def"] == 0).groupby(q["date"]).transform("median")
             q[f"def_sp{_w}"] = _a - _b
+        # 仮説(2026-12-03 担当1 163周目)：銀行株−それ以外の20日・5日騰落の差（中央値）。銀行株は金利・信用不安に最も敏感で、
+        # 銀行株だけが崩れている局面（信用不安）か、銀行株が先に戻り始めた局面か。t 終値で確定
+        _bk = q["sector"] == "銀行業"
+        for _w in (20, 5):
+            q[f"bank_sp{_w}"] = (q[f"ret{_w}"].where(_bk).groupby(q["date"]).transform("median")
+                                 - q[f"ret{_w}"].where(~_bk & q["sector"].notna()).groupby(q["date"]).transform("median"))
     else:
-        q["is_def"] = q["def_sp20"] = q["def_sp5"] = q["is_elec"] = np.nan
+        q["is_def"] = q["def_sp20"] = q["def_sp5"] = q["is_elec"] = q["bank_sp20"] = q["bank_sp5"] = np.nan
     # 仮説(2026-11-22 47回目)：製造業-非製造業の20日騰落の差（景気敏感株のローテーション）・業種の20日騰落の業種間のばらつき
     # （業種ローテーションの激しさ）・業種内のボラ拡大(5日/60日)の中央値（業種ぐるみの変動の拡大）。すべて t 終値時点で確定
     if "sector" in q.columns and "mfg" in q.columns:
@@ -2241,6 +2262,9 @@ GRID = {
     "cb_next": [("<=", 3), ("<=", 5), (">=", 10)],
     "crash_days": [("<=", 2), ("<=", 5), (">=", 10)],
     "qe_days": [("<=", 10), (">=", 30), (">=", 60)],
+    "pen_days": [("<=", 3), ("<=", 10), (">=", 40)],
+    "bank_sp20": [(">=", 0.03), ("<=", -0.03), ("<=", -0.06)],
+    "bank_sp5": [(">=", 0.02), ("<=", -0.02)],
 }
 
 LABEL = {
@@ -2259,7 +2283,7 @@ LABEL = {
     "turn_pre": "急落前(t-80〜t-21日)の平常時の回転率(売買代金/時価総額)",
     "hol_after": "連休明けからの営業日数(0=連休明け初日)", "mg_short_d": "信用売り残の回転日数(売り残/20日平均出来高)", "mg_long_chg12": "信用買い残の12週変化", "sec_mg_chg4": "業種全体の信用買い残の4週変化(中央値)", "mg_rel_sec": "信用買い残の4週変化−業種の中央値", "sec_turn20": "業種の回転率の中央値(20日平均売買代金/時価総額)", "turn_rel_sec": "回転率の業種の中央値に対する倍率", "turn_exp": "回転率の膨らみ(20日の回転率/急落前の平常時の回転率)", "disc_lag": "直近の決算発表の遅れ(期末から発表日までの日数)", "ytd_ret": "年初来の騰落(前年末の終値から)", "kurt60": "日次騰落の尖度(60日)",
     "dbl_bot": "以前の安値(t-120〜t-21日の最安値)からの距離(二番底)", "crash_days": "20日騰落-15%以下が続いている日数(急落の鮮度)",
-    "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数",
+    "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数", "pen_days": "年金支給日(偶数月15日)までの暦日数", "bank_sp20": "銀行株−それ以外の20日騰落の差(中央値)", "bank_sp5": "銀行株−それ以外の5日騰落の差(中央値)",
     "fomc_next": "FOMCの結果が判明するまでの営業日数", "fomc_prev": "FOMCの結果が判明してからの営業日数",
     "cn_ret20": "中国株(上証50 ETF)の20日騰落", "cn_ret5": "中国株(上証50 ETF)の5日騰落",
     "cu_ret20": "銅(ETF)の20日騰落", "cu_ret5": "銅(ETF)の5日騰落", "cu_au20": "銅/金の比の20日変化(対数)",
@@ -2363,7 +2387,7 @@ def fmt_cond(f, op, th):
         return f"{DOW[int(th)]}曜日"
     if f == "dom":
         return f"{lab} {op} {th:g}日"
-    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "crash_days", "cb_next", "hol_after", "disc_lag"):
+    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "pen_days", "crash_days", "cb_next", "hol_after", "disc_lag"):
         return f"{lab} {op} {th:g}日"
     if f == "since_disc":
         return f"{lab} {op} {th:g}日"
