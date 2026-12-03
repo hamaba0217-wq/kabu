@@ -3515,6 +3515,36 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
                        for s_, r_ in _g[_g["n"] >= 3].head(25).iterrows()]
         except Exception as e:
             md += ["", f"（業種別の成績の集計は失敗：{e}）"]
+        # 担当2(170周目)：急落買いの系統の業種の偏りは「業種そのものの強さ」か「どの日にどの業種が崩れたか」か。
+        # 業種ごとの勝率と、同じ信号日の中でのその業種と他業種の勝率の差（日数で均等）を並べる。情報用
+        try:
+            _fam = [("採用ルール", conds),
+                    ("芯（≤-10%×同業種急落×急落業種数≥5×大陰線≥3）",
+                     [["ret20", "<=", -0.1], ["sec_crash", ">=", 0.15], ["crash_sec_n", ">=", 5], ["big_dn20", ">=", 3]]),
+                    ("土台（≤-15%×グロース以外×同業種急落）",
+                     [["ret20", "<=", -0.15], ["mkt_seg", "<=", 2], ["sec_crash", ">=", 0.15]])]
+            _out = []
+            for _lbl, _cs in _fam:
+                if any(c_[0] not in q.columns for c_ in _cs):
+                    continue
+                _t = dedup_trades(q, apply(q, _cs))
+                if len(_t) < 30:
+                    continue
+                _t = _t.assign(sector=q.loc[_t.index, "sector"].to_numpy(), dd_=pd.to_datetime(_t["date"]).dt.normalize())
+                _g = _t.groupby("sector").agg(n=("win", "size"), w=("win", "mean"), d=("dd_", "nunique")).sort_values("n", ascending=False)
+                _eq = _g.loc[_g["n"] >= 5, "w"].mean()
+                _out += ["", f"### {_lbl}：{len(_t)}件 {pct(_t['win'].mean())}、業種数 {len(_g)}、業種均等（5件以上の業種）{pct(_eq)}", "",
+                         "| 業種 | 取引数 | 信号日数 | 勝率 | 同じ日の他業種との差（日数均等） | 比べた日数 |", "|---|---|---|---|---|---|"]
+                for _s, _r in _g.head(8).iterrows():
+                    _x = _t.assign(me=_t["sector"] == _s).groupby(["dd_", "me"])["win"].mean().unstack()
+                    _x = _x.dropna() if (True in _x.columns and False in _x.columns) else _x.iloc[0:0]
+                    _df = (_x[True] - _x[False]).mean() * 100 if len(_x) else float("nan")
+                    _out.append(f"| {_s} | {int(_r['n'])} | {int(_r['d'])} | {pct(_r['w'])} | "
+                                f"{'' if len(_x) == 0 else f'{_df:+.1f}pt'} | {len(_x)} |")
+            if _out:
+                md += ["", "## 業種の偏りは同じ信号日の中でも残るか（担当2・170周目。情報用：差が小さければ業種の偏りは買う日の偏り）"] + _out
+        except Exception as e:
+            md += ["", f"（業種の偏りの集計は失敗：{e}）"]
 
     def row(lbl, r):
         sp = r.get("splits") or []
