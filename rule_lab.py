@@ -4025,7 +4025,9 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
                 ("big_dn20", ">=", 3), ("turn20", ">=", 0.012), ("hammer5", ">=", 1), ("tv5_60", "<=", 1.2), ("ovn20", "<=", -0.10),
                 ("gap_fill", "<=", 0.15), ("mg_long_chg4", "<=", 0.0), ("mg_ratio", ">=", 5),
                 # 担当2 155周目：決算日数・業種の割安さ（銘柄ごとの値）が季節（買う日）の代わりか、同じ日の中の銘柄選びかを分ける
-                ("since_disc", ">=", 21), ("since_disc", "<=", 80), ("sec_opy_rel", "<=", 0.0), ("sec_pbr_rel", ">=", 0.0))
+                ("since_disc", ">=", 21), ("since_disc", "<=", 80), ("sec_opy_rel", "<=", 0.0), ("sec_pbr_rel", ">=", 0.0),
+                # 担当2 183周目：2度目の急落・年初来の大きな下げ・引けの買い戻し
+                ("prior_crash", ">=", 1), ("ytd_ret", "<=", -0.3), ("ytd_ret", "<=", -0.15), ("cl_vwap1", ">=", 0.0))
         srow = []
         for bl, bc in SD_BASES:
             tb = dedup_trades(q, apply(q, bc))
@@ -4059,6 +4061,30 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
                    "|---|---|---|---|---|---|---|---|---|---|"] + srow
     except Exception as e:  # 情報用の出力なので失敗しても本体は止めない
         md += ["", f"（研究中の要因の同じ日の中での効きの集計は失敗：{e}）"]
+    # 担当2 183周目：年初来の下げ・2度目の急落の効きが特定の月（年末の節税売りの季節など）や年に偏っていないか（情報用）
+    try:
+        _mrow = []
+        _tb = dedup_trades(q, apply(q, [["ret20", "<=", -0.15]]))
+        if len(_tb):
+            _tb = _tb.assign(mo=pd.to_datetime(_tb["date"]).dt.month, yr=pd.to_datetime(_tb["date"]).dt.year)
+            for _f, _op, _th in (("ytd_ret", "<=", -0.3), ("prior_crash", ">=", 1)):
+                if _f not in q.columns:
+                    continue
+                _v = q.loc[_tb.index, _f]
+                _in = ((_v >= _th) if _op == ">=" else (_v <= _th)).to_numpy() & _v.notna().to_numpy()
+                _ok = _v.notna().to_numpy()
+                for _key, _lab in (("mo", "月"), ("yr", "年")):
+                    _cells = []
+                    for _k, _g in _tb[_ok].assign(inn=_in[_ok]).groupby(_key):
+                        _a, _b = _g[_g["inn"]], _g[~_g["inn"]]
+                        if len(_a) >= 5:
+                            _cells.append(f"{_k}{_lab} {len(_a)}件 {pct(_a['win'].mean())}（他 {pct(_b['win'].mean()) if len(_b) else '-'}）")
+                    if _cells:
+                        _mrow.append(f"- 20日騰落≤-15% × {fmt_cond(_f, _op, _th)}（{_lab}別、5件以上）：" + "／".join(_cells))
+        if _mrow:
+            md += ["", "## 年初来の下げ・2度目の急落の月別・年別（担当2・183周目。情報用：特定の月や年だけで効いていないか）", ""] + _mrow
+    except Exception as e:
+        md += ["", f"（年初来・2度目の急落の月別の集計は失敗：{e}）"]
     _write_keep_manual(path, md)
 
 
