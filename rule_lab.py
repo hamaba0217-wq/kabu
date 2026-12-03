@@ -2621,6 +2621,7 @@ def top_signals_html(state, q, last_date):
             f"<div class='card strong'><div class='stat'>研究で調べたルール（5年分で取引数{MIN_N}以上・3期間とも平均損益プラスのもの）の中から、"
             f"各銘柄が当てはまるルールのうち<b>過去の勝率が最も高いもの</b>を選び、その勝率の高い順に並べています。"
             f"勝ち＝<b>翌営業日の始値</b>で買い、{HOLD}営業日以内に<b>{TPT}</b>に届くこと（届かなければ{HOLD}営業日目の終値で売る）。"
+            + (f"保有中に買値の<b>-{SL * 100:g}%</b>まで下がったら損切り。" if SL else "") +
             f"条件なしの勝率は {pct(basewin)}。海外市場（米国株・VIX・金利・為替・原油）の状態を条件に含むルールも対象です。"
             f"<br>更新 {dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime('%Y-%m-%d %H:%M')}"
             f"（平日の朝8時・16時に自動更新）</div>")
@@ -2861,7 +2862,7 @@ def write_mail(state, q, last_date):
         picks.append((r, row))
         if len(picks) >= 3:
             break
-    desc = (f"{HOLD}営業日（約{PERIOD}）以内に{TPT}を狙う短期売買" if PROFILE == "short"
+    desc = (f"{HOLD}営業日（約{PERIOD}）以内に{TPT}を狙う短期売買（-{SL * 100:g}%で損切り）" if PROFILE == "short"
             else f"{HOLD}営業日（約{PERIOD}）以内に{TPT}を狙う")
     part = mail_report.build_part(LAB, desc, picks, _listed_names(), last_date,
                                   (state.get("baseline") or {}).get("win"), q, fmt_cond, _code4, pct, HOLD, TP)
