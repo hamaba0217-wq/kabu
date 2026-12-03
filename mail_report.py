@@ -31,8 +31,8 @@ def _yen(v):
     return f"{v:,.0f}円"
 
 
-def candle_chart(d, close, H=110, days=30, cw=7):
-    """日足（date, open, high, low, close）から、メールで表示できる表のローソク足を作る"""
+def candle_chart(d, close, H=110, days=30, cw=6):
+    """日足（date, open, high, low, close［, volume］）から、メールで表示できる表のローソク足と出来高を作る"""
     d = d.dropna(subset=["open", "high", "low", "close"]).sort_values("date").tail(days)
     if len(d) < 5:
         return "<p style='color:#6b7280;font-size:12px'>チャートのデータが足りません</p>"
@@ -81,6 +81,21 @@ def candle_chart(d, close, H=110, days=30, cw=7):
                 html.append(f'<div style="height:{h}px;background:{TGT if k == "tgt" else BUY}"></div>')
         cols.append('<td style="width:%dpx;padding:0 1px;vertical-align:top;font-size:0;line-height:0">%s</td>'
                     % (cw, "".join(html)))
+    # 出来高（下段の棒。上げた日＝薄い青・下げた日＝薄い赤）
+    vrow = ""
+    if "volume" in d.columns and d["volume"].notna().any() and float(d["volume"].max() or 0) > 0:
+        vmax, VH = float(d["volume"].max()), 32
+        vc = []
+        for r in d.itertuples():
+            v = 0 if r.volume != r.volume else float(r.volume)
+            h = max(1, int(round(v / vmax * VH))) if v > 0 else 0
+            c = "#93c5fd" if r.close >= r.open else "#fca5a5"
+            vc.append('<td style="width:%dpx;padding:0 1px;vertical-align:bottom;font-size:0;line-height:0">'
+                      '<div style="height:%dpx"></div><div style="height:%dpx;background:%s"></div></td>'
+                      % (cw, VH - h, h, c))
+        vrow = (f'<tr><td colspan="{len(d)}" style="height:4px;font-size:0;line-height:0;border-bottom:1px solid {LINE}"></td><td></td></tr>'
+                f'<tr style="height:{VH}px">{"".join(vc)}'
+                f'<td style="padding-left:4px;vertical-align:bottom;font-size:11px;line-height:14px;color:{SUB};white-space:nowrap">出来高</td></tr>')
     # 右端の目盛り（+10% と 直近の終値）
     lt, lb = max(0, yt - 6), max(yt + 8, yb - 6)
     lab = (f'<div style="height:{lt}px"></div>'
@@ -92,7 +107,7 @@ def candle_chart(d, close, H=110, days=30, cw=7):
             f'style="border-collapse:collapse;background:#fff;border:1px solid {LINE}">'
             f'<tr><td style="padding:8px 0 4px 6px"><table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
             f'<tr style="height:{H}px">{"".join(cols)}'
-            f'<td style="padding-left:4px;vertical-align:top;font-size:0;line-height:0">{lab}</td></tr></table></td></tr>'
+            f'<td style="padding-left:4px;vertical-align:top;font-size:0;line-height:0">{lab}</td></tr>{vrow}</table></td></tr>'
             f'<tr><td style="padding:0 6px 6px;font-size:11px;color:{SUB}">'
             f'{d0:%m/%d} 〜 {d1:%m/%d}（直近{len(d)}営業日）</td></tr></table>')
 
@@ -117,7 +132,7 @@ def build(ranked, names, last_date, basewin, warn, q, fmt_cond, code4, pct, hold
                "当てはまった条件：<br>" + "<br>".join("・" + escape(c) for c in conds[:6])
                + (f"<br>ほか{len(conds) - 6}個" if len(conds) > 6 else "")]
         now = f"前日比 {_spct(row.get('ret1'))}・20日間で {_spct(row.get('ret20'))}"
-        d = q.loc[q["code"] == row["code"], ["date", "open", "high", "low", "close"]]
+        d = q.loc[q["code"] == row["code"], ["date", "open", "high", "low", "close"] + (["volume"] if "volume" in q.columns else [])]
         chart = candle_chart(d, close)
         cards.append(
             f'<tr><td style="padding:14px 16px;border-top:1px solid {LINE}">'
@@ -162,7 +177,7 @@ def build(ranked, names, last_date, basewin, warn, q, fmt_cond, code4, pct, hold
         f'{warn_html}{"".join(cards)}'
         f'<tr><td style="padding:10px 16px;border-top:1px solid {LINE};font-size:12px;color:{SUB};line-height:1.6">'
         f'チャートの見方：<span style="color:{UP}">■</span>上がった日　<span style="color:{DN}">■</span>下がった日　'
-        f'<span style="color:{TGT}">―</span>+10%（勝ちの水準）　<span style="color:{BUY}">―</span>直近の終値</td></tr>'
+        f'<span style="color:{TGT}">―</span>+10%（勝ちの水準）　<span style="color:{BUY}">―</span>直近の終値　下段の棒＝出来高</td></tr>'
         f'<tr><td style="padding:10px 16px 16px;border-top:1px solid {LINE};font-size:11px;color:{SUB};line-height:1.6">'
         '過去の統計で、たくさんのルールを試した中から選んでいるため、実際の勝率は表示より下がることがあります。'
         '手数料・税は含みません。投資助言ではありません。売買の判断と結果は、ご自身の責任でお願いします。<br>'
