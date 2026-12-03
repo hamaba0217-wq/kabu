@@ -344,6 +344,9 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
         _rvr = _spr.rolling(5, min_periods=4).std() / _spr.rolling(60, min_periods=40).std()
         x["us_rv_ratio"] = _rvr.reindex(x.index).ffill() if len(_rvr) else np.nan
         x["riskoff_off"] = _ro - _ro.rolling(5, min_periods=3).max()
+        # 仮説(2026-12-04 担当1 191周目)：円建て原油（WTI×ドル円）の20日騰落＝日本の輸入コストのショック（原油高と円安が重なると
+        # 内需・素材の収益を圧迫）。wti_ret20・usdjpy_ret20 を別々に見るより、日本企業が実際に払う価格に近い。前日までの確定値
+        x["wti_jpy_ret20"] = (m["wti"] * m["usdjpy"]).pct_change(20)
         # 日付 t には「t より前の日付」の値を使う
         x.index = x.index + pd.Timedelta(days=1)
         x = x[~x.index.duplicated(keep="last")]
@@ -495,6 +498,14 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
         pc_ = [(c_ - pd.offsets.BDay(0) if c_.dayofweek < 5 else c_ - pd.offsets.BDay(1)) - pd.offsets.BDay(1) for c_ in pc_]
         dva.append(min((t.normalize() - c_).days for c_ in pc_ if c_ <= t.normalize()))
     ctx["sq_days"] = sqd
+    # 仮説(2026-12-04 担当1 191周目)：MSCI の定期見直し（2・5・8・11月の最終営業日の引けで反映）までの暦日数。見直し前は
+    # 指数連動の売買の思惑で需給がゆがみ、反映後に戻りやすいか。暦で決まるので先読みなし（祝日は無視）
+    _ms = []
+    for t in ctx.index:
+        _c = [pd.Timestamp(year=t.year + k, month=mm, day=1) + pd.offsets.MonthEnd(0) for k in (0, 1) for mm in (2, 5, 8, 11)]
+        _c = [c_ if c_.dayofweek < 5 else c_ - pd.offsets.BDay(1) for c_ in _c]
+        _ms.append(min((c_ - t.normalize()).days for c_ in _c if c_ >= t.normalize()))
+    ctx["msci_days"] = _ms
     ctx["div_days"] = dvd
     ctx["div_after"] = dva
     ctx.index.name = "date"
@@ -2433,6 +2444,8 @@ GRID = {
     "mkt_cl_vwap": [(">=", 0.003), ("<=", -0.003)],
     "cl_up_cnt5": [(">=", 3), (">=", 4), ("<=", 1)],
     "sec_cl_vwap": [(">=", 0.0), (">=", 0.003), ("<=", -0.003)],
+    "wti_jpy_ret20": [(">=", 0.10), (">=", 0.0), ("<=", 0.0), ("<=", -0.10)],
+    "msci_days": [("<=", 7), ("<=", 14), (">=", 60)],
     "sec_opy_chg20": [(">=", 0.01), (">=", 0.0), ("<=", 0.0)],
     "mkt_hi60_frac": [(">=", 0.15), ("<=", 0.05)],
     "mkt_hl60": [(">=", 0.05), ("<=", -0.05)],
@@ -2463,7 +2476,7 @@ LABEL = {
     "turn_pre": "急落前(t-80〜t-21日)の平常時の回転率(売買代金/時価総額)",
     "hol_after": "連休明けからの営業日数(0=連休明け初日)", "mg_short_d": "信用売り残の回転日数(売り残/20日平均出来高)", "mg_long_chg12": "信用買い残の12週変化", "sec_mg_chg4": "業種全体の信用買い残の4週変化(中央値)", "mg_rel_sec": "信用買い残の4週変化−業種の中央値", "sec_turn20": "業種の回転率の中央値(20日平均売買代金/時価総額)", "turn_rel_sec": "回転率の業種の中央値に対する倍率", "turn_exp": "回転率の膨らみ(20日の回転率/急落前の平常時の回転率)", "disc_lag": "直近の決算発表の遅れ(期末から発表日までの日数)", "ytd_ret": "年初来の騰落(前年末の終値から)", "kurt60": "日次騰落の尖度(60日)",
     "dbl_bot": "以前の安値(t-120〜t-21日の最安値)からの距離(二番底)", "crash_days": "20日騰落-15%以下が続いている日数(急落の鮮度)",
-    "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数", "pen_days": "年金支給日(偶数月15日)までの暦日数", "bank_sp20": "銀行株−それ以外の20日騰落の差(中央値)", "bank_sp5": "銀行株−それ以外の5日騰落の差(中央値)", "jgb10y_chg5": "日本10年国債金利の5日変化(%pt・前日)", "jgb10y_chg60": "日本10年国債金利の60日変化(%pt・前日)", "re_sp20": "不動産株−それ以外の20日騰落の差(中央値)", "jgb2y_chg5": "日本2年国債金利の5日変化(%pt・前日)", "shadow_hi": "上ヒゲの長さ/株価", "tv_conc": "売買代金の上位20銘柄への集中度(市場全体)", "nfp_days": "米雇用統計(毎月第1金曜)までの暦日数", "sec_pbr_rel": "業種のPBR中央値/市場のPBR中央値(対数)", "grw_tv_rel": "売買代金に占めるグロース市場の割合(5日平均)の60日平均比", "sec_fcm_rel": "業種の予想営業利益率の中央値−市場の中央値", "sec_opy_pre": "40営業日前の業種の予想営業利益利回り−市場(急落前の割高さ)", "sec_sy_rel": "業種の売上高利回り(売上/時価総額)の中央値/市場の中央値(対数)", "opy_rank_sec": "業種内の予想営業利益利回りの順位(1=業種で最も割安)", "cl_vwap1": "終値−当日の平均約定価格(売買代金/出来高)の比(プラス=引けにかけ買われた)", "cl_vwap5": "終値−当日の平均約定価格の比(5日平均)", "mkt_cl_vwap": "市場全体の終値−平均約定価格の比(中央値)", "cl_up_cnt5": "直近5日で終値≥当日の平均約定価格だった日数", "sec_cl_vwap": "業種全体の終値−平均約定価格の比(中央値)", "sy_rank_sec": "業種内の売上高利回りの順位(1=業種で最も割安)", "sec_opy_chg20": "業種の予想営業利益利回り−市場の20日変化(プラス=業種の割高さが解消)", "mkt_hi60_frac": "市場全体で60日高値を付けた銘柄の割合", "mkt_hl60": "市場全体の60日高値の割合−60日安値の割合", "mkt_shoot5": "市場全体で上ヒゲ≥2%の銘柄の割合(5日平均)", "mkt_hammer5": "市場全体で下ヒゲ≥2%の銘柄の割合(5日平均)", "sec_opy_rel": "業種の予想営業利益利回りの中央値−市場の中央値", "tv_conc_chg20": "売買代金の上位20銘柄への集中度−20日平均", "shooting5": "直近5日で上ヒゲ≥2%の日数", "stress_n": "市場全体のストレスの同時発生数(ディフェンシブ逃避・夜間の下げ・製造業の不振・指数の下落・金利の低下の5つ)", "stress_off": "市場全体のストレス数−直近10日の最大(マイナス=和らぎ始め)", "jgb_slope_chg5": "日本国債 10年-2年金利差の5日変化(%pt・前日)",
+    "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数", "pen_days": "年金支給日(偶数月15日)までの暦日数", "bank_sp20": "銀行株−それ以外の20日騰落の差(中央値)", "bank_sp5": "銀行株−それ以外の5日騰落の差(中央値)", "jgb10y_chg5": "日本10年国債金利の5日変化(%pt・前日)", "jgb10y_chg60": "日本10年国債金利の60日変化(%pt・前日)", "re_sp20": "不動産株−それ以外の20日騰落の差(中央値)", "jgb2y_chg5": "日本2年国債金利の5日変化(%pt・前日)", "shadow_hi": "上ヒゲの長さ/株価", "tv_conc": "売買代金の上位20銘柄への集中度(市場全体)", "nfp_days": "米雇用統計(毎月第1金曜)までの暦日数", "sec_pbr_rel": "業種のPBR中央値/市場のPBR中央値(対数)", "grw_tv_rel": "売買代金に占めるグロース市場の割合(5日平均)の60日平均比", "sec_fcm_rel": "業種の予想営業利益率の中央値−市場の中央値", "sec_opy_pre": "40営業日前の業種の予想営業利益利回り−市場(急落前の割高さ)", "sec_sy_rel": "業種の売上高利回り(売上/時価総額)の中央値/市場の中央値(対数)", "opy_rank_sec": "業種内の予想営業利益利回りの順位(1=業種で最も割安)", "cl_vwap1": "終値−当日の平均約定価格(売買代金/出来高)の比(プラス=引けにかけ買われた)", "cl_vwap5": "終値−当日の平均約定価格の比(5日平均)", "mkt_cl_vwap": "市場全体の終値−平均約定価格の比(中央値)", "cl_up_cnt5": "直近5日で終値≥当日の平均約定価格だった日数", "wti_jpy_ret20": "円建て原油(WTI×ドル円)の20日騰落(前日)", "msci_days": "MSCIの定期見直し(2・5・8・11月末)までの暦日数", "sec_cl_vwap": "業種全体の終値−平均約定価格の比(中央値)", "sy_rank_sec": "業種内の売上高利回りの順位(1=業種で最も割安)", "sec_opy_chg20": "業種の予想営業利益利回り−市場の20日変化(プラス=業種の割高さが解消)", "mkt_hi60_frac": "市場全体で60日高値を付けた銘柄の割合", "mkt_hl60": "市場全体の60日高値の割合−60日安値の割合", "mkt_shoot5": "市場全体で上ヒゲ≥2%の銘柄の割合(5日平均)", "mkt_hammer5": "市場全体で下ヒゲ≥2%の銘柄の割合(5日平均)", "sec_opy_rel": "業種の予想営業利益利回りの中央値−市場の中央値", "tv_conc_chg20": "売買代金の上位20銘柄への集中度−20日平均", "shooting5": "直近5日で上ヒゲ≥2%の日数", "stress_n": "市場全体のストレスの同時発生数(ディフェンシブ逃避・夜間の下げ・製造業の不振・指数の下落・金利の低下の5つ)", "stress_off": "市場全体のストレス数−直近10日の最大(マイナス=和らぎ始め)", "jgb_slope_chg5": "日本国債 10年-2年金利差の5日変化(%pt・前日)",
     "fomc_next": "FOMCの結果が判明するまでの営業日数", "fomc_prev": "FOMCの結果が判明してからの営業日数",
     "cn_ret20": "中国株(上証50 ETF)の20日騰落", "cn_ret5": "中国株(上証50 ETF)の5日騰落",
     "cu_ret20": "銅(ETF)の20日騰落", "cu_ret5": "銅(ETF)の5日騰落", "cu_au20": "銅/金の比の20日変化(対数)",
@@ -2567,7 +2580,7 @@ def fmt_cond(f, op, th):
         return f"{DOW[int(th)]}曜日"
     if f == "dom":
         return f"{lab} {op} {th:g}日"
-    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "pen_days", "crash_days", "cb_next", "hol_after", "disc_lag", "nfp_days"):
+    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "pen_days", "crash_days", "cb_next", "hol_after", "disc_lag", "nfp_days", "msci_days"):
         return f"{lab} {op} {th:g}日"
     if f in ("stress_n", "stress_off"):
         return f"{lab} {op} {th:g}個"
