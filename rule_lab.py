@@ -3288,6 +3288,25 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
     for d in (1, 2, 3, 5):
         n_, w_, p_ = sim(t, d=d)
         md.append(f"| {d}営業日後 | {n_} | {pct(w_)} | {pct(p_, 2)} |")
+    # 担当2 166周目：急落買いの系統でも同じ点検（手元8か月では芯が1日遅れで 78.9%→68.4%・損益 +5.15%→+1.67%。情報用）
+    try:
+        _core = [("ret20", "<=", -0.1), ("sec_crash", ">=", 0.15), ("crash_sec_n", ">=", 5), ("big_dn20", ">=", 3)]
+        _lag_rows = [("芯(≤-10%×同業種急落×急落業種数≥5×大陰線≥3)", _core),
+                     ("芯×回転率≥1%", _core + [("turn20", ">=", 0.01)]),
+                     ("土台(≤-15%×グロース以外×同業種急落)", [("ret20", "<=", -0.15), ("mkt_seg", "<=", 2), ("sec_crash", ">=", 0.15)])]
+        md += ["", "### 急落買いの系統で買う日をずらしたとき（情報用。各セルは 取引数・勝率・平均損益）", "",
+               "| ルール | 1営業日後 | 2営業日後 | 3営業日後 | 5営業日後 |", "|---|---|---|---|---|"]
+        for lab, cs in _lag_rows:
+            if any(cc[0] not in q.columns for cc in cs):
+                continue
+            tt = dedup_trades(q, apply(q, cs))
+            cells = []
+            for d in (1, 2, 3, 5):
+                n_, w_, p_ = sim(tt, d=d)
+                cells.append(f"{n_}・{pct(w_)}・{pct(p_, 2)}")
+            md.append(f"| {lab} | " + " | ".join(cells) + " |")
+    except Exception as e:
+        md += ["", f"（急落買いの系統の買う日ずらしの集計に失敗: {e}）"]
     # 担当2(50周目)：勝ちは「高値が+10%に届いた」で数えるので、場中の一瞬の高値（データの誤りを含む）だけの勝ちに頼っていないか。
     # 初めて届いた日の終値で分類し、届いた日（買った日=1日目）の分布も出す（情報用。勝ちの定義は変えない）
     try:
