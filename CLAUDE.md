@@ -18,7 +18,7 @@
 | 有望な組み合わせを Actions に優先検証させる | rules/seeds.json | 研究担当が追記。rule_lab.py が最優先で検証 |
 | トップページ（今日の候補・勝率の高い順 上位10銘柄・海外市場・チャート） | web_report.py ＋ rule_lab.py --splice-top（毎時の rule_lab が作った下書き rules/top_block.html を貼る）→ docs/index.html | GitHub Actions `top_page.yml`。利用者指定で平日 朝8時・16時だけ。GitHub の定時実行は数時間遅れるので、PC の定期タスク kabu-page-trigger が 7時台・15時台に rule_lab.yml → top_page.yml の順に起動する。定時実行は予備（直近5時間に更新済みなら何もしない） |
 | 別枠テーマA（当日買い vs 翌朝買い） | intraday_lab.py → rules/intraday_report.md | GitHub Actions `intraday.yml`（平日 深夜2:40。トップページの実行から分けた＝メモリ不足でトップまで失敗扱いになったため） |
-| 平日朝のメール「今日の注目株TOP3」（利用者と家族宛て・2026-12-03 利用者の依頼） | rule_lab.py の write_mail（mail_report.py）→ rules/mail_top3.html・.txt・.json。並びはトップの上位10銘柄と同じ順で、1日最大3銘柄・同じ業種は最大2銘柄 | 毎回の rule_lab が本文を作り、Claude のクラウド定期実行（平日8:15）が Gmail で送る。宛先・選び方は利用者の指定なので変えない |
+| 平日朝のメール「今日の注目株TOP3」（利用者と家族宛て・2026-12-03 利用者の依頼） | rule_lab.py の write_mail（mail_report.py）→ rules/mail_top3.html・.txt・.json。研究①・②それぞれ、トップの上位10銘柄と同じ順で最大3銘柄・同じ業種は最大2銘柄（rules/mail_part.json と rules/short/mail_part.json を合わせて1通） | 毎回の rule_lab が本文を作り、Claude のクラウド定期実行（平日8:15）が Gmail で送る。宛先・選び方は利用者の指定なので変えない |
 
 **勝ちの定義（利用者指定・変更禁止）**：シグナル翌営業日の始値で買い、20営業日以内に高値が+10%に届けば勝ち。届かなければ20営業日目の終値で売る。
 
@@ -44,6 +44,22 @@
 7. コミットして main に push（`git pull --rebase` してから）。macro_snapshot.csv（PCで取得した外部指標の保存版。Actions は FRED に繋がらないことがあるためこれで補う）が更新されていれば一緒にコミットする。main に push できない環境では `claude/research-日付` ブランチに push し、報告で「main への取り込みが必要」と伝える（自動では取り込まれない）。
    - **PC では push の後に `bash /c/Users/montb/kabu-tools/dispatch.sh rule_lab.yml` を実行**して、ルール探索をすぐ走らせる（GitHub の毎時の定時実行は1日数回しか動かないため。待機中・実行中なら何もしない）。これで docs/rules.html とトップの欄の下書きが新しくなる。
 8. 最後に日本語で2〜3行の報告。
+
+## 研究②（短期売買・2026-12-03 利用者の依頼。研究①の勝ちの定義・採用基準・ファイルは変えない）
+
+- 目的：研究①（1か月で+10%）より短い期間で売買し、できるだけ短期間で増やすルールを探す。売買ルールは新しく作ってよい（利用者）。
+- 仕組み：同じ rule_lab.py を環境変数 `RULE_LAB_PROFILE=short` で動かす（GitHub Actions `rule_lab_short.yml`・毎時47分＋push）。
+  結果は rules/short/（state.json・RULES.md・seeds.json・research_log.md・robustness.md・feature_report.md・quick_report.md・top_block.html・mail_part.json）と docs/short.html・docs/short_robustness.html。
+- 勝ちの定義（研究②）：翌営業日の始値で買い、5営業日以内に高値が+5%に届けば勝ち（+5%で利確）。保有中に安値が-5%に届いたら損切り
+  （始値がすでに下なら始値で売る。同じ日に両方届いたら損切りが先＝保守的）。どちらにも届かなければ5営業日目の終値で売る。（rule_lab.py の PROFILE=="short" の HOLD・TP・SL）
+- 必ず付ける条件（利用者指定の最低限のリスク除外。BASE に safe2）：本業が黒字・債務超過でない・直近60営業日に1日-15%以下の急落なし（廃業・コンプラ違反・信用失墜の目安）。
+  外したりゆるめたりしない。より良いリスクの目安（急落の幅や期間、公式で無料のデータ）が見つかれば、5年分で確かめて追加してよい。リスクのある所はリスクを研究し、損切りラインで抑える（利用者の方針）。
+- 採用基準は研究①と同じ passes()（緩めない）。損切り・利確の幅や日数を変えたいときは、情報用の比較（rules/short/ の報告）を作り、研究ログに提案として書く（定義そのものは利用者の了承なしに変えない）。
+- 研究②の担当（担当4 kabu-research-4・C:/Users/montb/kabu-ai-4）は、手元の確認を `RULE_LAB_PROFILE=short py -X utf8 quick_lab.py ...`（→ rules/short/quick_report.md）、
+  動作確認を `RULE_LAB_PROFILE=short py -X utf8 smoke_rule_lab.py` と `py -X utf8 smoke_rule_lab.py`（両方 SMOKE OK）で行い、rules/short/seeds.json に有望な組を足し、
+  rules/short/research_log.md の先頭に「担当4」と書いて追記する。push 後は `bash /c/Users/montb/kabu-tools/dispatch.sh rule_lab_short.yml`。
+- サイト・メール：トップページは研究①の欄のすぐ下に研究②の欄（見出しに「研究②（短期）」）。メニュー「研究②短期」＝docs/short.html。
+  朝のメールは研究①・②それぞれ最大3銘柄（同じ業種は2銘柄まで）を、どちらの研究の結果か分かる見出し付きで1通にまとめる。
 
 ## 利用者の追加テーマ（2026-11-24・別枠の研究。上の勝ちの定義・採用基準は変えない）
 
