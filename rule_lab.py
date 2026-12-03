@@ -3103,6 +3103,29 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
            "## 年別", "", "| 年 | 取引数 | 勝率 | 平均損益 |", "|---|---|---|---|"]
     for y, g in t.groupby(t["date"].dt.year):
         md.append(f"| {y} | {len(g)} | {pct(g['win'].mean())} | {pct(g['pnl'].mean(), 2)} |")
+    # 担当2 146周目：決算発表からの日数別（決算直後の下げ・次の決算またぎに偏っていないか。情報用）
+    try:
+        if "since_disc" in q.columns:
+            _bins = [(-1, 20, "≤20日（決算直後）"), (20, 45, "21〜45日"), (45, 62, "46〜62日"),
+                     (62, 80, "63〜80日"), (80, 10**6, "≥81日（次の決算をまたぎやすい）")]
+            _ref = [("ret20", "<=", -0.15), ("mkt_seg", "<=", 2), ("sec_crash", ">=", 0.15)]
+            _tr = dedup_trades(q, apply(q, _ref))
+            md += ["", "## 決算発表からの日数別（判定日 t の直近の発表から。情報用）", "",
+                   "| 日数 | 採用ルール 取引数 | 勝率 | 平均損益 | 土台(≤-15%×グロース以外×同業種急落) 取引数 | 勝率 | 平均損益 |",
+                   "|---|---|---|---|---|---|---|"]
+            _sd_t = q.loc[t.index, "since_disc"]
+            _sd_r = q.loc[_tr.index, "since_disc"] if len(_tr) else pd.Series(dtype=float)
+            for lo, hi, lab in _bins + [(None, None, "不明")]:
+                if lo is None:
+                    a, b = t[_sd_t.isna().values], _tr[_sd_r.isna().values] if len(_tr) else _tr
+                else:
+                    a = t[((_sd_t > lo) & (_sd_t <= hi)).values]
+                    b = _tr[((_sd_r > lo) & (_sd_r <= hi)).values] if len(_tr) else _tr
+                md.append(f"| {lab} | {len(a)} | {pct(a['win'].mean() if len(a) else None)} | "
+                          f"{pct(a['pnl'].mean() if len(a) else None, 2)} | {len(b)} | "
+                          f"{pct(b['win'].mean() if len(b) else None)} | {pct(b['pnl'].mean() if len(b) else None, 2)} |")
+    except Exception as e:
+        md += ["", f"（決算発表からの日数別の集計に失敗: {e}）"]
     # 時期の集中
     per = t["date"].dt.to_period("M")
     mon = t.groupby(per).agg(n=("win", "size"), win=("win", "mean"), pnl=("pnl", "mean"))
