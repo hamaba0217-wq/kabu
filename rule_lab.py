@@ -1844,6 +1844,23 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
     _r5 = _gd.transform(lambda s: s.rolling(5, min_periods=1).mean())
     _r20 = _gd.transform(lambda s: s.shift(5).rolling(15, min_periods=3).mean())
     q["dn_vol_dry"] = _r5 / _r20.replace(0, np.nan)
+    # 仮説(2026-12-03 担当1 167周目)：市場全体のストレスの同時発生数（0〜5）。5年分の要因別で強い相場全体の合図
+    # （ディフェンシブ逃避 def_sp20≥+5%・市場の夜間20日累計≤-5%・製造業の不振 mfg_sp20≤-3%・市場の120日高値から≤-15%・
+    # 日本10年金利が1年高値から≤-0.3pt）を数え、何個重なると反発が強いか、和らぎ始め（10日最大からの低下）がよいかを見る。
+    # どれも t 終値（外部指標は前日）で確定。5つのうち3つ以上が計算できる日だけ値を持つ
+    _sc = [("def_sp20", ">=", 0.05), ("mkt_ovn20", "<=", -0.05), ("mfg_sp20", "<=", -0.03), ("mkt_dd120", "<=", -0.15), ("jgb_hi250", "<=", -0.3)]
+    _hit, _ok = 0.0, 0
+    for _c, _o, _t in _sc:
+        if _c in q.columns:
+            _v = q[_c]
+            _hit = _hit + ((_v >= _t) if _o == ">=" else (_v <= _t)).astype(float)
+            _ok = _ok + _v.notna().astype(int)
+    if isinstance(_ok, int):
+        q["stress_n"] = q["stress_off"] = np.nan
+    else:
+        q["stress_n"] = pd.Series(_hit, index=q.index).where(_ok >= 3)
+        _sd = q.groupby("date")["stress_n"].first().sort_index()
+        q["stress_off"] = q["date"].map(_sd - _sd.rolling(10, min_periods=5).max())
     return _shrink(q)
 
 
@@ -2280,6 +2297,8 @@ GRID = {
     "jgb10y_chg5": [(">=", 0.03), ("<=", -0.03)],
     "jgb10y_chg60": [(">=", 0.15), ("<=", -0.05)],
     "jgb2y_chg5": [(">=", 0.02), ("<=", -0.02)],
+    "stress_n": [(">=", 1), (">=", 2), (">=", 3), ("<=", 0)],
+    "stress_off": [("<=", -1), (">=", 0)],
     "jgb_slope_chg5": [(">=", 0.02), ("<=", -0.02)],
     "re_sp20": [(">=", 0.03), ("<=", -0.03)],
     "bank_sp5": [(">=", 0.02), ("<=", -0.02)],
@@ -2301,7 +2320,7 @@ LABEL = {
     "turn_pre": "急落前(t-80〜t-21日)の平常時の回転率(売買代金/時価総額)",
     "hol_after": "連休明けからの営業日数(0=連休明け初日)", "mg_short_d": "信用売り残の回転日数(売り残/20日平均出来高)", "mg_long_chg12": "信用買い残の12週変化", "sec_mg_chg4": "業種全体の信用買い残の4週変化(中央値)", "mg_rel_sec": "信用買い残の4週変化−業種の中央値", "sec_turn20": "業種の回転率の中央値(20日平均売買代金/時価総額)", "turn_rel_sec": "回転率の業種の中央値に対する倍率", "turn_exp": "回転率の膨らみ(20日の回転率/急落前の平常時の回転率)", "disc_lag": "直近の決算発表の遅れ(期末から発表日までの日数)", "ytd_ret": "年初来の騰落(前年末の終値から)", "kurt60": "日次騰落の尖度(60日)",
     "dbl_bot": "以前の安値(t-120〜t-21日の最安値)からの距離(二番底)", "crash_days": "20日騰落-15%以下が続いている日数(急落の鮮度)",
-    "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数", "pen_days": "年金支給日(偶数月15日)までの暦日数", "bank_sp20": "銀行株−それ以外の20日騰落の差(中央値)", "bank_sp5": "銀行株−それ以外の5日騰落の差(中央値)", "jgb10y_chg5": "日本10年国債金利の5日変化(%pt・前日)", "jgb10y_chg60": "日本10年国債金利の60日変化(%pt・前日)", "re_sp20": "不動産株−それ以外の20日騰落の差(中央値)", "jgb2y_chg5": "日本2年国債金利の5日変化(%pt・前日)", "jgb_slope_chg5": "日本国債 10年-2年金利差の5日変化(%pt・前日)",
+    "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数", "pen_days": "年金支給日(偶数月15日)までの暦日数", "bank_sp20": "銀行株−それ以外の20日騰落の差(中央値)", "bank_sp5": "銀行株−それ以外の5日騰落の差(中央値)", "jgb10y_chg5": "日本10年国債金利の5日変化(%pt・前日)", "jgb10y_chg60": "日本10年国債金利の60日変化(%pt・前日)", "re_sp20": "不動産株−それ以外の20日騰落の差(中央値)", "jgb2y_chg5": "日本2年国債金利の5日変化(%pt・前日)", "stress_n": "市場全体のストレスの同時発生数(ディフェンシブ逃避・夜間の下げ・製造業の不振・指数の下落・金利の低下の5つ)", "stress_off": "市場全体のストレス数−直近10日の最大(マイナス=和らぎ始め)", "jgb_slope_chg5": "日本国債 10年-2年金利差の5日変化(%pt・前日)",
     "fomc_next": "FOMCの結果が判明するまでの営業日数", "fomc_prev": "FOMCの結果が判明してからの営業日数",
     "cn_ret20": "中国株(上証50 ETF)の20日騰落", "cn_ret5": "中国株(上証50 ETF)の5日騰落",
     "cu_ret20": "銅(ETF)の20日騰落", "cu_ret5": "銅(ETF)の5日騰落", "cu_au20": "銅/金の比の20日変化(対数)",
@@ -2407,6 +2426,8 @@ def fmt_cond(f, op, th):
         return f"{lab} {op} {th:g}日"
     if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "pen_days", "crash_days", "cb_next", "hol_after", "disc_lag"):
         return f"{lab} {op} {th:g}日"
+    if f in ("stress_n", "stress_off"):
+        return f"{lab} {op} {th:g}個"
     if f == "since_disc":
         return f"{lab} {op} {th:g}日"
     if f == "breadth":
