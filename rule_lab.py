@@ -3805,7 +3805,9 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
                     ("≤-15%×グロース以外×同業種急落≥15%", [["ret20", "<=", -0.15], ["mkt_seg", "<=", 2], ["sec_crash", ">=", 0.15]]))
         SD_F = (("nk_beta", ">=", 0.5), ("nk_beta", ">=", 1.0), ("mfg", ">=", 1), ("min1_5", "<=", -0.05), ("vol20", ">=", 0.03),
                 ("big_dn20", ">=", 3), ("turn20", ">=", 0.012), ("hammer5", ">=", 1), ("tv5_60", "<=", 1.2), ("ovn20", "<=", -0.10),
-                ("gap_fill", "<=", 0.15), ("mg_long_chg4", "<=", 0.0), ("mg_ratio", ">=", 5))
+                ("gap_fill", "<=", 0.15), ("mg_long_chg4", "<=", 0.0), ("mg_ratio", ">=", 5),
+                # 担当2 155周目：決算日数・業種の割安さ（銘柄ごとの値）が季節（買う日）の代わりか、同じ日の中の銘柄選びかを分ける
+                ("since_disc", ">=", 21), ("since_disc", "<=", 80), ("sec_opy_rel", "<=", 0.0), ("sec_pbr_rel", ">=", 0.0))
         srow = []
         for bl, bc in SD_BASES:
             tb = dedup_trades(q, apply(q, bc))
