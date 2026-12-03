@@ -411,6 +411,18 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
             _c.append(_d)
         _pd.append(min((_d - _t.normalize()).days for _d in _c if _d >= _t.normalize()))
     ctx["pen_days"] = np.array(_pd, dtype=float)
+    # 仮説(2026-12-03 担当1 170周目)：米国の雇用統計（原則 毎月第1金曜。日本時間では金曜夜〜土曜未明）までの暦日数。
+    # 世界の株式・為替が最も大きく動く定例の材料の前は急落株の買いが控えられ、通過後に戻りやすいか。暦で決まるので先読みではない
+    def _first_fri(y, mo):
+        _d = pd.Timestamp(year=y, month=mo, day=1)
+        return _d + pd.Timedelta(days=(4 - _d.dayofweek) % 7)
+    _nf = []
+    for _t in pd.DatetimeIndex(dates).normalize():
+        _f = _first_fri(_t.year, _t.month)
+        if _f < _t:
+            _f = _first_fri(_t.year + (_t.month == 12), _t.month % 12 + 1)
+        _nf.append((_f - _t).days)
+    ctx["nfp_days"] = np.array(_nf, dtype=float)
     # 仮説(2026-11-21 9回目)：連休前＝次の営業日までの暦日数（取引所の休日は事前に公表されているので先読みではない）
     ds = pd.Series(dates, index=dates)
     gapd = (ds.shift(-1) - ds).dt.days
@@ -2314,6 +2326,7 @@ GRID = {
     "stress_n": [(">=", 1), (">=", 2), (">=", 3), ("<=", 0)],
     "shadow_hi": [(">=", 0.02), (">=", 0.04), ("<=", 0.003)],
     "tv_conc": [(">=", 0.3), ("<=", 0.2)],
+    "nfp_days": [("<=", 3), ("<=", 7), (">=", 21)],
     "tv_conc_chg20": [(">=", 0.03), ("<=", -0.03)],
     "shooting5": [(">=", 3), (">=", 2), ("<=", 0)],
     "stress_off": [("<=", -1), (">=", 0)],
@@ -2338,7 +2351,7 @@ LABEL = {
     "turn_pre": "急落前(t-80〜t-21日)の平常時の回転率(売買代金/時価総額)",
     "hol_after": "連休明けからの営業日数(0=連休明け初日)", "mg_short_d": "信用売り残の回転日数(売り残/20日平均出来高)", "mg_long_chg12": "信用買い残の12週変化", "sec_mg_chg4": "業種全体の信用買い残の4週変化(中央値)", "mg_rel_sec": "信用買い残の4週変化−業種の中央値", "sec_turn20": "業種の回転率の中央値(20日平均売買代金/時価総額)", "turn_rel_sec": "回転率の業種の中央値に対する倍率", "turn_exp": "回転率の膨らみ(20日の回転率/急落前の平常時の回転率)", "disc_lag": "直近の決算発表の遅れ(期末から発表日までの日数)", "ytd_ret": "年初来の騰落(前年末の終値から)", "kurt60": "日次騰落の尖度(60日)",
     "dbl_bot": "以前の安値(t-120〜t-21日の最安値)からの距離(二番底)", "crash_days": "20日騰落-15%以下が続いている日数(急落の鮮度)",
-    "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数", "pen_days": "年金支給日(偶数月15日)までの暦日数", "bank_sp20": "銀行株−それ以外の20日騰落の差(中央値)", "bank_sp5": "銀行株−それ以外の5日騰落の差(中央値)", "jgb10y_chg5": "日本10年国債金利の5日変化(%pt・前日)", "jgb10y_chg60": "日本10年国債金利の60日変化(%pt・前日)", "re_sp20": "不動産株−それ以外の20日騰落の差(中央値)", "jgb2y_chg5": "日本2年国債金利の5日変化(%pt・前日)", "shadow_hi": "上ヒゲの長さ/株価", "tv_conc": "売買代金の上位20銘柄への集中度(市場全体)", "tv_conc_chg20": "売買代金の上位20銘柄への集中度−20日平均", "shooting5": "直近5日で上ヒゲ≥2%の日数", "stress_n": "市場全体のストレスの同時発生数(ディフェンシブ逃避・夜間の下げ・製造業の不振・指数の下落・金利の低下の5つ)", "stress_off": "市場全体のストレス数−直近10日の最大(マイナス=和らぎ始め)", "jgb_slope_chg5": "日本国債 10年-2年金利差の5日変化(%pt・前日)",
+    "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数", "pen_days": "年金支給日(偶数月15日)までの暦日数", "bank_sp20": "銀行株−それ以外の20日騰落の差(中央値)", "bank_sp5": "銀行株−それ以外の5日騰落の差(中央値)", "jgb10y_chg5": "日本10年国債金利の5日変化(%pt・前日)", "jgb10y_chg60": "日本10年国債金利の60日変化(%pt・前日)", "re_sp20": "不動産株−それ以外の20日騰落の差(中央値)", "jgb2y_chg5": "日本2年国債金利の5日変化(%pt・前日)", "shadow_hi": "上ヒゲの長さ/株価", "tv_conc": "売買代金の上位20銘柄への集中度(市場全体)", "nfp_days": "米雇用統計(毎月第1金曜)までの暦日数", "tv_conc_chg20": "売買代金の上位20銘柄への集中度−20日平均", "shooting5": "直近5日で上ヒゲ≥2%の日数", "stress_n": "市場全体のストレスの同時発生数(ディフェンシブ逃避・夜間の下げ・製造業の不振・指数の下落・金利の低下の5つ)", "stress_off": "市場全体のストレス数−直近10日の最大(マイナス=和らぎ始め)", "jgb_slope_chg5": "日本国債 10年-2年金利差の5日変化(%pt・前日)",
     "fomc_next": "FOMCの結果が判明するまでの営業日数", "fomc_prev": "FOMCの結果が判明してからの営業日数",
     "cn_ret20": "中国株(上証50 ETF)の20日騰落", "cn_ret5": "中国株(上証50 ETF)の5日騰落",
     "cu_ret20": "銅(ETF)の20日騰落", "cu_ret5": "銅(ETF)の5日騰落", "cu_au20": "銅/金の比の20日変化(対数)",
@@ -2442,7 +2455,7 @@ def fmt_cond(f, op, th):
         return f"{DOW[int(th)]}曜日"
     if f == "dom":
         return f"{lab} {op} {th:g}日"
-    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "pen_days", "crash_days", "cb_next", "hol_after", "disc_lag"):
+    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "pen_days", "crash_days", "cb_next", "hol_after", "disc_lag", "nfp_days"):
         return f"{lab} {op} {th:g}日"
     if f in ("stress_n", "stress_off"):
         return f"{lab} {op} {th:g}個"
