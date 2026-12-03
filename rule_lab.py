@@ -1113,6 +1113,13 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
     q = _ljoin(q, (mix / mix.rolling(120, min_periods=60).max() - 1).rename("mkt_dd120"), on="date", how="left")
     q["sec_rank20"] = q.groupby(["date", "sector"])["ret20"].rank(pct=True) if "sector" in q.columns else np.nan
     q["hammer5"] = (q["shadow_lo"] >= 0.02).astype(float).where(q["shadow_lo"].notna()).groupby(q["code"]).transform(lambda s: s.rolling(5, min_periods=5).sum())
+    # 仮説(2026-12-03 担当1 168周目)：上ヒゲ（高値−始値・終値の高い方）/株価と、直近5日で上ヒゲ≥2%の日数。
+    # 急落中の戻りが毎回売られている（上値の売り圧力・やれやれ売り）か、上ヒゲが無く素直に戻っているか。t の四本値で確定
+    if "high" in q.columns:
+        q["shadow_hi"] = (q["high"] - np.maximum(q["open"], q["close"])) / q["close"]
+        q["shooting5"] = (q["shadow_hi"] >= 0.02).astype(float).where(q["shadow_hi"].notna()).groupby(q["code"]).transform(lambda s: s.rolling(5, min_periods=5).sum())
+    else:
+        q["shadow_hi"] = q["shooting5"] = np.nan
     # 仮説(2026-11-22 28回目)：日次リターンの20日の1次自己相関（負＝行き過ぎが戻りやすい銘柄）・株価の水準（低位株は%で動きやすい）・
     # 直近5日の引け位置（当日レンジ内の終値位置）の平均（引けにかけて買われる日が続くか）。すべて t 終値時点で確定
     r1p = q.groupby("code", sort=False)["ret1"].shift(1)
@@ -2298,6 +2305,8 @@ GRID = {
     "jgb10y_chg60": [(">=", 0.15), ("<=", -0.05)],
     "jgb2y_chg5": [(">=", 0.02), ("<=", -0.02)],
     "stress_n": [(">=", 1), (">=", 2), (">=", 3), ("<=", 0)],
+    "shadow_hi": [(">=", 0.02), (">=", 0.04), ("<=", 0.003)],
+    "shooting5": [(">=", 3), (">=", 2), ("<=", 0)],
     "stress_off": [("<=", -1), (">=", 0)],
     "jgb_slope_chg5": [(">=", 0.02), ("<=", -0.02)],
     "re_sp20": [(">=", 0.03), ("<=", -0.03)],
@@ -2320,7 +2329,7 @@ LABEL = {
     "turn_pre": "急落前(t-80〜t-21日)の平常時の回転率(売買代金/時価総額)",
     "hol_after": "連休明けからの営業日数(0=連休明け初日)", "mg_short_d": "信用売り残の回転日数(売り残/20日平均出来高)", "mg_long_chg12": "信用買い残の12週変化", "sec_mg_chg4": "業種全体の信用買い残の4週変化(中央値)", "mg_rel_sec": "信用買い残の4週変化−業種の中央値", "sec_turn20": "業種の回転率の中央値(20日平均売買代金/時価総額)", "turn_rel_sec": "回転率の業種の中央値に対する倍率", "turn_exp": "回転率の膨らみ(20日の回転率/急落前の平常時の回転率)", "disc_lag": "直近の決算発表の遅れ(期末から発表日までの日数)", "ytd_ret": "年初来の騰落(前年末の終値から)", "kurt60": "日次騰落の尖度(60日)",
     "dbl_bot": "以前の安値(t-120〜t-21日の最安値)からの距離(二番底)", "crash_days": "20日騰落-15%以下が続いている日数(急落の鮮度)",
-    "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数", "pen_days": "年金支給日(偶数月15日)までの暦日数", "bank_sp20": "銀行株−それ以外の20日騰落の差(中央値)", "bank_sp5": "銀行株−それ以外の5日騰落の差(中央値)", "jgb10y_chg5": "日本10年国債金利の5日変化(%pt・前日)", "jgb10y_chg60": "日本10年国債金利の60日変化(%pt・前日)", "re_sp20": "不動産株−それ以外の20日騰落の差(中央値)", "jgb2y_chg5": "日本2年国債金利の5日変化(%pt・前日)", "stress_n": "市場全体のストレスの同時発生数(ディフェンシブ逃避・夜間の下げ・製造業の不振・指数の下落・金利の低下の5つ)", "stress_off": "市場全体のストレス数−直近10日の最大(マイナス=和らぎ始め)", "jgb_slope_chg5": "日本国債 10年-2年金利差の5日変化(%pt・前日)",
+    "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数", "pen_days": "年金支給日(偶数月15日)までの暦日数", "bank_sp20": "銀行株−それ以外の20日騰落の差(中央値)", "bank_sp5": "銀行株−それ以外の5日騰落の差(中央値)", "jgb10y_chg5": "日本10年国債金利の5日変化(%pt・前日)", "jgb10y_chg60": "日本10年国債金利の60日変化(%pt・前日)", "re_sp20": "不動産株−それ以外の20日騰落の差(中央値)", "jgb2y_chg5": "日本2年国債金利の5日変化(%pt・前日)", "shadow_hi": "上ヒゲの長さ/株価", "shooting5": "直近5日で上ヒゲ≥2%の日数", "stress_n": "市場全体のストレスの同時発生数(ディフェンシブ逃避・夜間の下げ・製造業の不振・指数の下落・金利の低下の5つ)", "stress_off": "市場全体のストレス数−直近10日の最大(マイナス=和らぎ始め)", "jgb_slope_chg5": "日本国債 10年-2年金利差の5日変化(%pt・前日)",
     "fomc_next": "FOMCの結果が判明するまでの営業日数", "fomc_prev": "FOMCの結果が判明してからの営業日数",
     "cn_ret20": "中国株(上証50 ETF)の20日騰落", "cn_ret5": "中国株(上証50 ETF)の5日騰落",
     "cu_ret20": "銅(ETF)の20日騰落", "cu_ret5": "銅(ETF)の5日騰落", "cu_au20": "銅/金の比の20日変化(対数)",
@@ -2428,6 +2437,8 @@ def fmt_cond(f, op, th):
         return f"{lab} {op} {th:g}日"
     if f in ("stress_n", "stress_off"):
         return f"{lab} {op} {th:g}個"
+    if f == "shooting5":
+        return f"{lab} {op} {th:g}日"
     if f == "since_disc":
         return f"{lab} {op} {th:g}日"
     if f == "breadth":
