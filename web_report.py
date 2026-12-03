@@ -360,10 +360,11 @@ _ICONS = {
     "recent": '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
     "results": '<path d="M22 7l-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>',
     "rules": '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+    "short": '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
 }
 _MENU = [("index", "index.html", "今日の候補"), ("ipo", "ipo.html", "IPO注目"),
          ("recent", "recent.html", "過去10日の推奨"), ("results", "results.html", "推奨のその後"),
-         ("rules", "rules.html", "勝率改善ルール")]
+         ("rules", "rules.html", "研究①ルール"), ("short", "short.html", "研究②短期")]
 
 
 def _nav(active):

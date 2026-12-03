@@ -48,6 +48,25 @@ MIN_N = 150
 MIN_N_SPLIT = 30
 BATCH = int(os.environ.get("RULE_LAB_BATCH", "400"))
 
+# 2026-12-03 利用者の依頼：研究②（短期売買）。RULE_LAB_PROFILE=short で、同じ仕組みを
+# 別の勝ちの定義（翌営業日始値で買い、5営業日以内に+5%で勝ち・届かなければ5営業日目の終値で売る）と別のファイルで動かす。
+# 研究①（main）の定義・ファイルは変えない
+PROFILE = os.environ.get("RULE_LAB_PROFILE", "main")
+if PROFILE == "short":
+    HOLD = 5           # 約1週間（営業日）
+    TP = 0.05          # 勝ち = +5%
+    SL = 0.05          # 損切り = -5%（利用者：リスクは損切りラインで抑える。水準は研究②で見直す）
+    RDIR = os.path.join("rules", "short")
+    RULES_HTML = os.path.join("docs", "short.html")
+else:
+    RDIR = "rules"
+    SL = None          # 研究①は損切りなし（利用者指定の定義のまま）
+STATE = os.path.join(RDIR, "state.json")
+RULES_MD = os.path.join(RDIR, "RULES.md")
+LAB = "研究②（短期）" if PROFILE == "short" else "研究①（1か月）"
+TPT = f"+{TP * 100:g}%"                                  # 画面の表記 "+10%" / "+5%"
+PERIOD = "1週間" if PROFILE == "short" else "1か月"
+
 # --------------------------------------------------------------------------
 # データ
 # --------------------------------------------------------------------------
@@ -602,6 +621,27 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
             # 仮説(2026-11-22 52回目)：予想売上高の利回り（会社予想の売上高/時価総額＝PSRの逆数。赤字でも測れる割安さ）
             q["sales_yld"] = (q["fc_ns"].where(q["fc_ns"] > 0) / q["mcap"].replace(0, np.nan)).where(~old)
             q = _dropc(q, ["d_fz", "fc_op_now", "fc_ns"])
+            # 2026-12-03 利用者の依頼（研究②の最低限のリスク除外）：本業の赤字・債務超過・信用の急落を避ける。
+            #   biz_ok ：直近の決算の営業利益（累計）がプラス、会社予想を出していればそれもプラス（200日より古い決算しか無ければ不明＝除外）
+            #   bps_ok ：直近の決算の1株純資産がマイナスでない（債務超過でない。マイナスの決算も含めて最新の値で判定）
+            #   safe2  ：上の2つ＋直近60営業日に1日で-15%以下の急落が無い（不祥事・信用失墜・悪材料の代わりの目安）
+            #   いずれも t 以前に公表済みの決算と t の終値までで判定（先読みなし）
+            # 決算の行ごとに欠けている項目があるので（四半期は1株純資産なし・予想なしの会社など）、項目ごとに「直近で値のある行」を使う
+            for _col, _nm in (("operating_profit", "rk_op"), ("fc_operating_profit", "rk_fc")):
+                _x = g0.dropna(subset=[_col])[["code", "disclosed_date", _col]].drop_duplicates(["code", "disclosed_date"], keep="last")                     .sort_values("disclosed_date").rename(columns={"disclosed_date": "d_" + _nm, _col: _nm})
+                q = _masof(q, _x, left_on="date", right_on="d_" + _nm, by="code", direction="backward")
+            # 本業の利益：直近200日以内の決算の営業利益がプラス、かつ会社予想が出ていればそれもプラス（予想を出さない会社は実績だけで判定）
+            _op_ok = ((q["rk_op"] > 0) & ((q["date"] - q["d_rk_op"]).dt.days <= 200)) |                      (q["rk_op"].isna() & (q["rk_fc"] > 0) & ((q["date"] - q["d_rk_fc"]).dt.days <= 400))   # 営業利益を出さない会社（IFRSの一部など）は予想で
+            _fc_ok = ~((q["rk_fc"] <= 0) & ((q["date"] - q["d_rk_fc"]).dt.days <= 400))
+            q["biz_ok"] = (_op_ok & _fc_ok).astype(float)
+            bk = f.dropna(subset=["bps"])[["code", "disclosed_date", "bps"]].drop_duplicates(["code", "disclosed_date"], keep="last")                 .sort_values("disclosed_date").rename(columns={"disclosed_date": "d_bk", "bps": "bps_last"})
+            q = _masof(q, bk, left_on="date", right_on="d_bk", by="code", direction="backward")
+            q["bps_ok"] = (~(q["bps_last"] <= 0)).astype(float)   # 直近の1株純資産がマイナス（債務超過）なら除外
+            _r1 = q.groupby("code", sort=False)["close"].pct_change()
+            _cr = (_r1 <= -0.15).astype(float).groupby(q["code"], sort=False).transform(lambda x: x.rolling(60, min_periods=1).max())
+            q["safe2"] = ((q["biz_ok"] == 1) & (q["bps_ok"] == 1) & (_cr == 0)).astype(float)
+            q = _dropc(q, ["d_rk_op", "rk_op", "d_rk_fc", "rk_fc", "d_bk", "bps_last"])
+            del _r1, _cr, _op_ok, _fc_ok
             # 仮説(2026-11-21 15回目)：今期見通しの伸び＝直近の会社予想営業利益/直近の本決算(FY)の営業利益実績 − 1
             fya = g0[(g0["period_type"] == "FY") & (g0["operating_profit"] > 0)][["code", "disclosed_date", "operating_profit"]]                 .drop_duplicates(["code", "disclosed_date"], keep="last").sort_values("disclosed_date")                 .rename(columns={"disclosed_date": "d_fya", "operating_profit": "fy_op"})
             fcz = g0.dropna(subset=["fc_operating_profit"])[["code", "disclosed_date", "fc_operating_profit"]]                 .drop_duplicates(["code", "disclosed_date"], keep="last").sort_values("disclosed_date")                 .rename(columns={"disclosed_date": "d_fcz", "fc_operating_profit": "fc_op_g"})
@@ -1534,6 +1574,23 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
     q["win"] = (q["fmax"] >= q["buy"] * (1 + TP)).astype(float)
     q["pnl"] = np.where(q["win"] == 1, TP, q["fclose"] / q["buy"] - 1)
     q["dd10"] = (q["fmin"] <= q["buy"] * 0.90).astype(float)
+    if SL:   # 研究②：損切りあり。保有中に安値が買値×(1−SL)以下になったらその値で売る（その日の始値がすでに下なら始値で売る）。
+        #       同じ日に利確と損切りの両方に届いた日は、損切りが先と見なす（保守的）。どちらにも届かなければ HOLD 日目の終値で売る
+        _b = q["buy"].to_numpy(float)
+        _tp, _sl = _b * (1 + TP), _b * (1 - SL)
+        _w = np.zeros(len(q)); _p = np.full(len(q), np.nan); _done = np.zeros(len(q), bool)
+        for _k in range(1, HOLD + 1):
+            _hk = g["high"].shift(-_k).to_numpy(float); _lk = g["low"].shift(-_k).to_numpy(float)
+            _ok = g["open"].shift(-_k).to_numpy(float)
+            _s = ~_done & (_lk <= _sl)
+            _t = ~_done & ~_s & (_hk >= _tp)
+            _p[_s] = np.where((_k > 1) & (_ok[_s] <= _sl[_s]), _ok[_s] / _b[_s] - 1, -SL)
+            _p[_t] = TP; _w[_t] = 1
+            _done |= _s | _t
+        _rest = ~_done
+        _p[_rest] = (q["fclose"].to_numpy(float) / _b - 1)[_rest]
+        q["win"], q["pnl"] = _w, _p
+        del _b, _tp, _sl, _w, _p, _done, _hk, _lk, _ok, _s, _t, _rest
     q.loc[q["fclose"].isna() | q["buy"].isna(), ["win", "pnl", "dd10"]] = np.nan
     # 仮説(2026-11-21 17回目)：その銘柄の過去の+10%到達のしやすさ＝t-20 日以前に買った場合の勝ち（t 終値までに確定済み）の60日平均
     q["hit_hist"] = q.groupby("code", sort=False)["win"].transform(lambda s: s.shift(HOLD).rolling(60, min_periods=40).mean())
@@ -1760,6 +1817,8 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
 # ルール
 # --------------------------------------------------------------------------
 BASE = [["tv20", ">=", 5e8], ["close", ">=", 200]]   # 流動性（既存 config と同じ水準）
+if PROFILE == "short":   # 研究②は最低限のリスク除外を必ず付ける（利用者指定 2026-12-03）
+    BASE = BASE + [["safe2", ">=", 1]]
 
 GRID = {
     "ret1":      [(">=", 0.03), (">=", 0.05), (">=", 0.08), ("<=", -0.03), ("<=", -0.05)],
@@ -2226,6 +2285,7 @@ LABEL = {
     "xs_gap": "個別の窓(当日の窓-全銘柄の窓の中央値)", "vix_rel60": "VIXの60日平均に対する倍率(前日)", "mkt_seg": "市場区分(1=プライム 2=スタンダード 3=グロース)",
     "idio20": "市場要因を除いた20日騰落(ベータ調整)", "frac_crash": "20日騰落-20%以下の銘柄の割合(市場全体)", "spread_chg20": "日米10年金利差の20日変化(%pt)",
     "mkt_gap": "市場全体の窓(全銘柄の窓の中央値)", "new_lo": "52週安値を終値で割り込み", "op_yoy": "営業利益の前年同期比(直近の決算)",
+    "safe2": "リスク除外（本業が黒字・債務超過でない・直近60日に1日-15%以下の急落なし）", "biz_ok": "本業が黒字（直近決算と会社予想の営業利益がプラス）", "bps_ok": "債務超過でない（1株純資産がプラス）",
     "mfg": "製造業(東証33業種)",
     "vix_chg1": "VIXの1日変化(前日・ポイント)", "sec_crash": "同業種で20日騰落-15%以下の銘柄の割合", "days_hi20": "20日高値からの経過日数",
     "sec_ret1": "業種全体の当日の騰落(中央値)", "wti_ret5": "原油(WTI)の5日騰落(前日)",
@@ -2289,7 +2349,7 @@ DOW = "月火水木金"
 
 def fmt_cond(f, op, th):
     lab = LABEL.get(f, f)
-    if f in ("ma_up", "new_hi", "gc5", "hol_next", "engulf"):
+    if f in ("ma_up", "new_hi", "gc5", "hol_next", "engulf", "safe2", "biz_ok", "bps_ok"):
         return lab
     if f in ("up_streak", "dn_streak"):
         return f"{lab} {op} {th:g}日"
@@ -2403,7 +2463,7 @@ def candidates(champ_conds, tested):
     out = []
     # 研究担当が手元データの速報で有望と見た組み合わせ（rules/seeds.json）を最優先で検証
     try:
-        for s in json.load(open(os.path.join("rules", "seeds.json"), encoding="utf-8")).get("seeds", []):
+        for s in json.load(open(os.path.join(RDIR, "seeds.json"), encoding="utf-8")).get("seeds", []):
             cs = [list(c) for c in s.get("conds", [])]
             out.append(cs)
             if champ_conds:
@@ -2453,12 +2513,13 @@ def today_signals(q, conds, last_date, limit=30):
 
 
 # トップページ（docs/index.html）に載せる「勝率がいちばん高いルールに当てはまる銘柄」の欄
-SIG_HTML = os.path.join("docs", "_rule_signals.html")   # 欄だけのHTML（web_report.py もこれを読み込む）
+SIG_HTML = os.path.join("docs", "_short_signals.html" if PROFILE == "short" else "_rule_signals.html")   # 欄だけのHTML（web_report.py もこれを読み込む）
 INDEX_HTML = os.path.join("docs", "index.html")
-SIG_START, SIG_END = "<!--RULE_SIGNALS_START-->", "<!--RULE_SIGNALS_END-->"
+SIG_START, SIG_END = (("<!--SHORT_SIGNALS_START-->", "<!--SHORT_SIGNALS_END-->") if PROFILE == "short"
+                      else ("<!--RULE_SIGNALS_START-->", "<!--RULE_SIGNALS_END-->"))
 # 2026-12-01 担当1：トップの欄の下書き。毎時のルール探索が作っておき、朝8時・16時の top_page.yml はこれを貼るだけにする
 # （top_page.yml で5年分の特徴量を作り直すと、メモリ16GBの限界近く（山 約12GB）で runner が止まるため）
-TOP_STAGE = os.path.join("rules", "top_block.html")
+TOP_STAGE = os.path.join(RDIR, "top_block.html")
 
 
 def _code4(c):
@@ -2513,7 +2574,7 @@ def _chart(q, code, close):
         from web_report import _candles_svg
         d = q.loc[q["code"] == code, ["date", "open", "high", "low", "close"] +
                   (["volume"] if "volume" in q.columns else [])]
-        return _candles_svg(d, buy=close, tp=close * 1.10, sl=None, months=6)
+        return _candles_svg(d, buy=close, tp=close * (1 + TP), sl=None, months=6)
     except Exception as e:
         return f"<div class='chart-none'>チャートを作れませんでした（{e}）</div>"
 
@@ -2532,15 +2593,16 @@ def top_signals_html(state, q, last_date):
     except Exception:
         pass
     basewin = state.get("baseline", {}).get("win")
-    head = (f"<h2>🏆 勝率の高い順 上位10銘柄（データ日 {last_date.date()}）</h2>"
+    head = (f"<h2>🏆 {LAB} 勝率の高い順 上位10銘柄（データ日 {last_date.date()}）</h2>"
             f"<div class='card strong'><div class='stat'>研究で調べたルール（5年分で取引数{MIN_N}以上・3期間とも平均損益プラスのもの）の中から、"
             f"各銘柄が当てはまるルールのうち<b>過去の勝率が最も高いもの</b>を選び、その勝率の高い順に並べています。"
-            f"勝ち＝<b>翌営業日の始値</b>で買い、{HOLD}営業日以内に<b>+10%</b>に届くこと（届かなければ{HOLD}営業日目の終値で売る）。"
+            f"勝ち＝<b>翌営業日の始値</b>で買い、{HOLD}営業日以内に<b>{TPT}</b>に届くこと（届かなければ{HOLD}営業日目の終値で売る）。"
             f"条件なしの勝率は {pct(basewin)}。海外市場（米国株・VIX・金利・為替・原油）の状態を条件に含むルールも対象です。"
             f"<br>更新 {dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime('%Y-%m-%d %H:%M')}"
             f"（平日の朝8時・16時に自動更新）</div>")
-    panel, warn = overseas_panel()
-    head += "<h3>🌎 海外市場の状況（日本の朝の時点で分かっている直近の終値）</h3>" + panel
+    panel, warn = overseas_panel() if PROFILE != "short" else ("", [])   # 海外市場の表は研究①の欄にだけ出す
+    if panel:
+        head += "<h3>🌎 海外市場の状況（日本の朝の時点で分かっている直近の終値）</h3>" + panel
     if warn:
         head += ("<div class='card'><div class='stat'><b>⚠ 注意</b>：" + "。".join(escape(w) for w in warn) +
                  "。下の勝率は過去の平均で、このような日は翌朝の始値が大きく動くことがあります。</div></div>")
@@ -2563,20 +2625,20 @@ def top_signals_html(state, q, last_date):
                  f"<tbody>{rows}</tbody></table></div>")
         head += ("<p class='legend'><span class='up'>■</span> 陽線　<span class='dn'>■</span> 陰線　／ 点線："
                  "<span style='color:#5f6368'>直近の終値（買値の目安。実際は翌営業日の始値）</span>・"
-                 "<span style='color:#137333'>+10%（勝ちの水準）</span>　／ 下段＝出来高・直近6か月</p>")
+                 f"<span style='color:#137333'>{TPT}（勝ちの水準）</span>　／ 下段＝出来高・直近6か月</p>")
         cards = "".join(
             "<div class='chart-card'>"
             f"<div class='ttl'>{i}位 {escape(names.get(str(row['code']), ''))} <span style='color:#999'>({escape(_code4(row['code']))})</span>"
             f"<span class='res'><span class='badge-main'>過去の勝率 {pct(r['win'])}</span></span></div>"
             f"<div class='sub'>{escape(str(row['sector']))}｜取引数 {r['n']}・平均損益 {pct(r['pnl'],2)}｜前日比 {pct(row['ret1'])}・20日騰落 {pct(row['ret20'])}</div>"
-            f"<div class='px'><b>終値 {row['close']:,.0f}円</b>　<span class='tp'>+10% {row['close']*1.1:,.0f}円</span></div>"
+            f"<div class='px'><b>終値 {row['close']:,.0f}円</b>　<span class='tp'>{TPT} {row['close']*(1+TP):,.0f}円</span></div>"
             f"{_chart(q, row['code'], float(row['close']))}</div>"
             for i, (r, row) in enumerate(ranked, 1))
         head += f"<div class='pick-list'>{cards}</div>"
     else:
         head += "<div class='stat'>今日は条件なしより勝率の高いルールに当てはまる銘柄がありませんでした。</div>"
     head += (f"<h3>🎯 勝率がいちばん高いルール（過去5年の勝率 {pct(champ['win'])}・取引数 {champ['n']}）に当てはまる銘柄</h3>"
-             f"<div class='stat'>条件と点検結果は <a href='rules.html'>🎯 勝率改善ルール</a> へ。</div>")
+             f"<div class='stat'>条件と点検結果は <a href='{os.path.basename(RULES_HTML)}'>🎯 {LAB}のルール</a> へ。</div>")
     if len(allsig):
         rows = "".join(
             f"<tr><td>{escape(names.get(str(r.code), ''))}</td><td>{escape(_code4(r.code))}</td><td>{escape(str(r.sector))}</td>"
@@ -2599,8 +2661,9 @@ def top_signals_html(state, q, last_date):
                 prev = f"直近で当てはまった日は {ld.date()}（{int((d == ld).sum())}銘柄）です。"
         except Exception:
             pass
-        body = ("<div class='stat'><b>該当なし</b>。このルールは相場全体が急落した日にだけ銘柄が出ます"
-                f"（過去5年で約20日）。{prev}</div>")
+        body = (("<div class='stat'><b>該当なし</b>。このルールは相場全体が急落した日にだけ銘柄が出ます"
+                 f"（過去5年で約20日）。{prev}</div>") if PROFILE != "short" else
+                f"<div class='stat'><b>該当なし</b>。{prev}</div>")
     note = ("<div class='note'>過去データの統計で、多数のルールを試した中から選んでいるため、実際の勝率は表示より下がる可能性があります。"
             "手数料・税は未考慮。投資助言ではありません。売買の判断と結果責任は利用者にあります。</div></div>")
     return f"{SIG_START}\n{head}{body}{note}\n{SIG_END}"
@@ -2626,7 +2689,8 @@ def splice_top_block(block):
         a = t.index(SIG_START); b = t.index(SIG_END) + len(SIG_END)
         t = t[:a] + block + t[b:]
     else:
-        m = re.search(r'<div class="date-badge">.*?</div>', t, flags=re.S) or re.search(r"</h1>", t)
+        m = ((re.search(re.escape("<!--RULE_SIGNALS_END-->"), t) if PROFILE == "short" else None)
+             or re.search(r'<div class="date-badge">.*?</div>', t, flags=re.S) or re.search(r"</h1>", t))
         if not m:
             return
         t = t[:m.end()] + "\n" + block + t[m.end():]
@@ -2654,7 +2718,7 @@ def update_pool(state, q, edges, last_date):
     rules = [state["champion"]["conds"]] + [h["conds"] for h in state.get("history", [])]
     try:
         rules += [[list(c) for c in s.get("conds", [])] for s in
-                  json.load(open(os.path.join("rules", "seeds.json"), encoding="utf-8")).get("seeds", [])]
+                  json.load(open(os.path.join(RDIR, "seeds.json"), encoding="utf-8")).get("seeds", [])]
     except Exception:
         pass
     today = q[q["date"] == last_date]
@@ -2728,13 +2792,13 @@ def single_report(q, edges, base):
 
 def write_feature_report(state):
     rows = state.get("singles") or []
-    md = ["# 要因別の成績（1か月以内+10%到達）", "",
+    md = [f"# 要因別の成績（{PERIOD}以内{TPT}到達）", "",
           f"更新 {state['updated']} ／ 基準（流動性条件のみ）勝率 {pct(state['baseline'].get('win'))}", "",
           "| 条件 | 取引数 | 勝率 | 基準との差 | 最悪期間の勝率 | 平均損益 |", "|---|---|---|---|---|---|"]
     for r in rows:
         md.append(f"| {r['label']} | {r['n']} | {pct(r['win'])} | {r['lift']*100:+.1f}pt | "
                   f"{pct(r['min_split_win'])} | {pct(r['pnl'],2)} |")
-    open(os.path.join("rules", "feature_report.md"), "w", encoding="utf-8").write("\n".join(md))
+    open(os.path.join(RDIR, "feature_report.md"), "w", encoding="utf-8").write("\n".join(md))
 
 
 def html_escape(v):
@@ -2754,15 +2818,16 @@ def _listed_names():
 
 
 # 2026-12-03 利用者の依頼：平日朝8:15に「今日の注目株TOP3」をメールで送る（本文はここで作り、送信はクラウドの定期実行）
-MAIL_HTML = os.path.join("rules", "mail_top3.html")
+MAIL_HTML = os.path.join("rules", "mail_top3.html")    # 送るメール（研究①と②の欄を合わせたもの）
 MAIL_TXT = os.path.join("rules", "mail_top3.txt")
 MAIL_JSON = os.path.join("rules", "mail_top3.json")
+MAIL_PART = os.path.join(RDIR, "mail_part.json")       # この研究の欄（もう一方の研究の欄と合わせてメールにする）
 
 
 def write_mail(state, q, last_date):
+    """この研究の欄（最大3銘柄）を MAIL_PART に保存し、研究①・②の欄を合わせた1通を rules/mail_top3.* に書く"""
     import mail_report
-    _, warn = overseas_panel()
-    # 利用者指定（2026-12-03）：1日最大3銘柄、同じ業種は最大2銘柄まで（勝率の高い順に選び、3つ目の同業種は飛ばす）
+    # 利用者指定（2026-12-03）：各研究とも1日最大3銘柄、同じ業種は最大2銘柄まで（勝率の高い順に選び、3つ目の同業種は飛ばす）
     picks, per = [], {}
     for r, row in top_ranked(state, q, last_date, k=30):
         sec = str(row["sector"])
@@ -2772,8 +2837,18 @@ def write_mail(state, q, last_date):
         picks.append((r, row))
         if len(picks) >= 3:
             break
-    html, text, meta = mail_report.build(picks, _listed_names(), last_date,
-                                         (state.get("baseline") or {}).get("win"), warn, q, fmt_cond, _code4, pct, HOLD)
+    desc = (f"{HOLD}営業日（約{PERIOD}）以内に{TPT}を狙う短期売買" if PROFILE == "short"
+            else f"{HOLD}営業日（約{PERIOD}）以内に{TPT}を狙う")
+    part = mail_report.build_part(LAB, desc, picks, _listed_names(), last_date,
+                                  (state.get("baseline") or {}).get("win"), q, fmt_cond, _code4, pct, HOLD, TP)
+    os.makedirs(RDIR, exist_ok=True)
+    json.dump(part, open(MAIL_PART, "w", encoding="utf-8"), ensure_ascii=False)
+    parts = []
+    for f in (os.path.join("rules", "mail_part.json"), os.path.join("rules", "short", "mail_part.json")):
+        if os.path.exists(f):
+            parts.append(json.load(open(f, encoding="utf-8")))
+    _, warn = overseas_panel()
+    html, text, meta = mail_report.assemble(parts, warn)
     open(MAIL_HTML, "w", encoding="utf-8").write(html)
     open(MAIL_TXT, "w", encoding="utf-8").write(text)
     json.dump(meta, open(MAIL_JSON, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
@@ -2791,15 +2866,15 @@ def _split_bars(champ, base):
 
 
 def write_outputs(state, q, last_date, top=True):
-    os.makedirs("rules", exist_ok=True)
+    os.makedirs(RDIR, exist_ok=True)
     champ = state["champion"]
     hist = state["history"]
     # Markdown
-    md = ["# 売買ルール（1か月以内に +10% 到達の確率を上げる）", "",
+    md = [f"# {LAB}の売買ルール（{PERIOD}以内に {TPT} 到達の確率を上げる）", "",
           "自動探索 `rule_lab.py` が採用したルールの記録です。投資助言ではありません。",
           "手数料・スリッページ・税は未考慮。", "",
           "## 勝ちの定義", f"- シグナル日の終値で判定 → 翌営業日の始値で買う",
-          f"- {HOLD}営業日以内に高値が買値+10%に届けば勝ち（+10%で利確）",
+          f"- {HOLD}営業日以内に高値が買値{TPT}に届けば勝ち（{TPT}で利確）",
           f"- 届かなければ{HOLD}営業日目の終値で売る", "",
           "## 現在のルール", ""]
     md += [f"- {fmt_cond(*c)}" for c in BASE + champ["conds"]]
@@ -2840,22 +2915,22 @@ def write_outputs(state, q, last_date, top=True):
         cards = "".join(
             chart_card(html_escape(names.get(str(r.code), "")) or html_escape(_code4(r.code)), _code4(r.code),
                        sub=f"{html_escape(str(r.sector))}｜前日比 {pct(r.ret1)}・20日騰落 {pct(r.ret20)}・出来高倍率 {r.vratio:.1f}",
-                       px=f"<b>終値 {r.close:,.0f}円</b><span class='tp'>+10% {r.close*1.1:,.0f}円</span>",
+                       px=f"<b>終値 {r.close:,.0f}円</b><span class='tp'>{TPT} {r.close*(1+TP):,.0f}円</span>",
                        svg=_chart(q, r.code, float(r.close)))
             for r in sig.head(12).itertuples())
         if cards:
-            sig_charts = (CANDLE_LEGEND.replace("買い", "終値（買値の目安）").replace("利確", "+10%（勝ちの水準）")
+            sig_charts = (CANDLE_LEGEND.replace("買い", "終値（買値の目安）").replace("利確", f"{TPT}（勝ちの水準）")
                           + f"<div class='chart-grid'>{cards}</div>"
                           + (f"<div class='note'>チャートは売買代金の大きい順に上位12銘柄。</div>" if len(sig) > 12 else ""))
     except Exception as e:
         print("ルールページのチャート作成に失敗:", e)
     body = f"""
-<h1>🎯 勝率改善ルール（1か月で+10%）</h1>
+<h1>🎯 {LAB} 勝率改善ルール（{PERIOD}で{TPT}）</h1>
 <div class="meta">最終更新 {state['updated']} ／ データ最終日 {last_date.date()} ／ 検証ルール数 累計 {len(state['tested'])}</div>
 <div class="card strong">
   <div class="name">現在のルール <span class="pill up">勝率 {pct(champ['win'])}</span></div>
   <ul>{''.join('<li>'+fmt_cond(*c)+'</li>' for c in BASE + champ['conds'])}</ul>
-  <div class="stat">取引数 {champ['n']} ／ 平均損益 {pct(champ['pnl'],2)} ／ 1か月内に一時-10%まで下落した割合 {pct(champ.get('dd10'))}<br>
+  <div class="stat">取引数 {champ['n']} ／ 平均損益 {pct(champ['pnl'],2)} ／ 保有中に一時-10%まで下落した割合 {pct(champ.get('dd10'))}<br>
   比較：条件なし（流動性のみ）の勝率 {pct(base.get('win'))}、平均損益 {pct(base.get('pnl'),2)}</div>
   <div class="tablewrap"><table><thead><tr><th>期間(3分割)</th><th>取引数</th><th>勝率</th><th>平均損益</th></tr></thead>
   <tbody>{rows_split(champ['splits'])}</tbody></table></div>
@@ -2865,8 +2940,8 @@ def write_outputs(state, q, last_date, top=True):
 <h2>勝ちの定義と売買方法</h2>
 <div class="card"><ul>
 <li>シグナル日の<b>終値</b>で条件を判定し、<b>翌営業日の始値</b>で買う</li>
-<li>買値の <b>+10% に指値</b>（売り）を置く。{HOLD}営業日（約1か月）以内に届けば勝ち</li>
-<li>届かなければ <b>{HOLD}営業日目の終値で売却</b>（必ず1か月以内に手仕舞い）</li>
+<li>買値の <b>{TPT} に指値</b>（売り）を置く。{HOLD}営業日（約{PERIOD}）以内に届けば勝ち</li>
+<li>届かなければ <b>{HOLD}営業日目の終値で売却</b>（必ず{PERIOD}以内に手仕舞い）</li>
 <li>同じ銘柄は保有中に買い増ししない</li>
 </ul></div>
 <h2>直近データ日（{last_date.date()}）にルールを満たした銘柄</h2>
@@ -2875,7 +2950,7 @@ def write_outputs(state, q, last_date, top=True):
 {sig_charts}
 <div class="card"><div class="name">このルールは偶然の当たりではないか？</div>
 <div class="stat">年別・局面ごとの成績、閾値や勝ちの定義をずらしたとき、条件を外したときの変化などの点検結果：
-<a href="robustness.html">採用ルールの点検</a></div></div>
+<a href="{os.path.basename(ROBUST_HTML)}">採用ルールの点検</a></div></div>
 <h2>採用履歴（新しい順）</h2>
 {hist_html or '<div class="none">まだ初期ルールから更新されていません。</div>'}
 <div class="note">採用基準：取引数{MIN_N}以上・3分割の各期間{MIN_N_SPLIT}以上、全体勝率が現ルール+1pt以上、
@@ -2883,7 +2958,7 @@ def write_outputs(state, q, last_date, top=True):
 混ざる可能性は残ります。手数料・スリッページ・税は未考慮。データの遅延（J-Quantsのプラン）にご注意ください。
 本ページは過去データの統計であり、投資助言ではありません。売買の判断と結果責任は利用者にあります。</div>
 """
-    html = _page("勝率改善ルール", "rules", body) if _page else f"<!doctype html><meta charset=utf-8><body>{body}"
+    html = _page(f"{LAB} 勝率改善ルール", "short" if PROFILE == "short" else "rules", body) if _page else f"<!doctype html><meta charset=utf-8><body>{body}"
     open(RULES_HTML, "w", encoding="utf-8").write(html)
     try:
         if top:
@@ -2892,7 +2967,7 @@ def write_outputs(state, q, last_date, top=True):
         print("トップページの欄の更新に失敗（ルールページは更新済み）:", e)
 
 
-ROBUST_MD = os.path.join("rules", "robustness.md")
+ROBUST_MD = os.path.join(RDIR, "robustness.md")
 QUICK_FROM = pd.Timestamp("2026-04-01")   # 手元の速報データ（quick_lab.py）の開始日。seeds はこの期間で見つけている
 
 
@@ -3337,7 +3412,7 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
             md += ["", f"（3条件版の局面の集計は失敗：{e}）"]
     # seeds の局面集中（勝率が高くても少数の局面に偏っていないか）
     try:
-        seeds = json.load(open(os.path.join("rules", "seeds.json"), encoding="utf-8")).get("seeds", [])
+        seeds = json.load(open(os.path.join(RDIR, "seeds.json"), encoding="utf-8")).get("seeds", [])
     except Exception:
         seeds = []
     srows = []
@@ -3585,7 +3660,7 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
     _write_keep_manual(path, md)
 
 
-ROBUST_HTML = os.path.join("docs", "robustness.html")
+ROBUST_HTML = os.path.join("docs", "short_robustness.html" if PROFILE == "short" else "robustness.html")
 
 
 def _md_to_html(text):
@@ -3646,7 +3721,7 @@ def write_robust_html():
                 + body)
     except Exception as e:
         print("点検ページの棒グラフ作成に失敗:", e)
-    html = _page("採用ルールの点検", "rules", body) if _page else f"<!doctype html><meta charset=utf-8><body>{body}"
+    html = _page(f"{LAB} 採用ルールの点検", "short" if PROFILE == "short" else "rules", body) if _page else f"<!doctype html><meta charset=utf-8><body>{body}"
     os.makedirs("docs", exist_ok=True)
     open(ROBUST_HTML, "w", encoding="utf-8").write(html)
 
@@ -3680,8 +3755,8 @@ def git_push(msg):
         r = subprocess.run(["git", *a], capture_output=True, text=True)
         print("git", " ".join(a), "->", r.returncode, (r.stdout + r.stderr).strip()[:300])
         return r.returncode
-    run("add", *[p for p in (RULES_MD, RULES_HTML, STATE, os.path.join("rules", "feature_report.md"), ROBUST_MD, ROBUST_HTML,
-                             SIG_HTML, INDEX_HTML, TOP_STAGE, MAIL_HTML, MAIL_TXT, MAIL_JSON)
+    run("add", *[p for p in (RULES_MD, RULES_HTML, STATE, os.path.join(RDIR, "feature_report.md"), ROBUST_MD, ROBUST_HTML,
+                             SIG_HTML, INDEX_HTML, TOP_STAGE, MAIL_HTML, MAIL_TXT, MAIL_JSON, MAIL_PART)
                  if os.path.exists(p)])
     if run("commit", "-m", msg) != 0:
         return
@@ -3733,7 +3808,7 @@ def main():
         state["singles"] = single_report(q, edges, base)
         state["singles_date"] = str(last_date.date())
         state["updated"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
-        os.makedirs("rules", exist_ok=True)
+        os.makedirs(RDIR, exist_ok=True)
         write_feature_report(state)
         print(f"要因別レポート更新（{len(state['singles'])}条件）")
     cands = [] if a.page_only else candidates(champ["conds"], state["tested"])[:BATCH]
@@ -3751,7 +3826,7 @@ def main():
             state["champion"] = champ
             improved = True
     state["updated"] = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
-    os.makedirs("rules", exist_ok=True)
+    os.makedirs(RDIR, exist_ok=True)
     json.dump(state, open(STATE, "w", encoding="utf-8"), ensure_ascii=False, indent=1, default=float)
     try:   # 担当2の点検（情報用。採用判定には使わない）。ページだけ作り直すときは省く
         if a.page_only:
@@ -3781,9 +3856,9 @@ def main():
     print("rules/RULES.md・docs/rules.html を更新" + ("・トップページの欄を更新" if a.page_only else ""))
     if a.push:
         if improved:
-            git_push(f"ルール更新: 1か月+10%勝率 {pct(champ['win'])}（n={champ['n']}）")
+            git_push(f"{LAB} ルール更新: {PERIOD}{TPT}勝率 {pct(champ['win'])}（n={champ['n']}）")
         else:
-            git_push(f"ルール探索: 改善なし（累計 {len(state['tested'])} 件検証）")
+            git_push(f"{LAB} ルール探索: 改善なし（累計 {len(state['tested'])} 件検証）")
     print(f"RESULT improved={improved} win={pct(champ['win'])} n={champ['n']} tested_total={len(state['tested'])}")
 
 

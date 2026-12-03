@@ -26,6 +26,12 @@ for c in codes:
     rows.append(pd.DataFrame(dict(code=c, date=dates, open=p, high=p * 1.03, low=p * 0.97, close=p,
                                   volume=1e6, turnover_value=p * 1e6, adj_factor=1.0, sector="テスト")))
 q = R.add_features(R._adjust(pd.concat(rows, ignore_index=True)))
+if "safe2" not in q.columns:   # 架空データには決算が無いので、研究②のリスク除外（決算から作る）は全部「問題なし」とする
+    q["safe2"] = 1.0
+if R.SL:   # 研究②：損切り（買値−SL）より大きく負けるのは、始値がすでに損切りラインより下だった日だけ
+    _v = q[q["win"].notna()]
+    assert (_v["pnl"] >= -R.SL - 1e-9).mean() > 0.9, "損切りが効いていない"
+    assert ((_v["win"] == 1) == (_v["pnl"] == R.TP)).all(), "勝ちと利確の対応がおかしい"
 v = q[q["win"].notna()]
 edges = list(pd.date_range(v["date"].min(), v["date"].max() + pd.Timedelta(days=1), periods=4))
 base = R.evaluate(q, [], edges)

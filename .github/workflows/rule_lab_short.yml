@@ -1,0 +1,48 @@
+name: Rule Lab short (研究② 短期売買のルール探索)
+# 2026-12-03 利用者の依頼：研究①（rule_lab.yml・1か月で+10%）と別に、短期売買のルールを探す。
+# 同じ rule_lab.py を RULE_LAB_PROFILE=short で動かす（勝ち＝翌営業日始値で買い、5営業日以内に+5%。結果は rules/short/・docs/short.html）
+on:
+  schedule:
+    - cron: '47 * * * *'   # 毎時（研究①と30分ずらす）
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['rule_lab.py', 'macro.py', 'fetch_data.py', 'mail_report.py', 'rules/short/seeds.json', '.github/workflows/rule_lab_short.yml']
+permissions:
+  contents: write
+concurrency:
+  group: rule-lab-short
+  cancel-in-progress: false
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      # 株価キャッシュは研究①（rule_lab.yml）が保存したものを読むだけ（保存は研究①に任せ、キャッシュ容量を増やさない）
+      - uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: rule-lab-data-${{ github.run_id }}
+          restore-keys: rule-lab-data-
+      - name: データ取得（差分）
+        run: python -u fetch_data.py
+        env:
+          JQUANTS_API_KEY: ${{ secrets.JQUANTS_API_KEY }}
+          FETCH_MINUTES: '60'
+      - name: ルール探索（研究②）
+        run: |
+          git config user.name "rule-lab-short-bot"
+          git config user.email "rule-lab-short-bot@users.noreply.github.com"
+          python -u rule_lab.py --no-fetch --push
+        env:
+          RULE_LAB_PROFILE: short
+          RULE_LAB_BATCH: '1000'

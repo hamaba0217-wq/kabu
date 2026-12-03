@@ -4,8 +4,9 @@
 rule_lab.py の毎回の実行で rules/mail_top3.html・.txt・.json を書き出し、
 Claude のクラウド定期実行（平日 8:15）がそれを読んで Gmail で送る。
 
-- 並びはトップページの「勝率の高い順 上位10銘柄」と同じ順（top_ranked）。1日最大3銘柄・同じ業種は最大2銘柄（利用者指定）
-- チャートはメールで画像が使えないため、表と色付きの箱で描いたローソク足（直近40営業日）
+- 研究①（1か月で+10%）と研究②（短期）の欄を1通にまとめる。各研究の並びはトップページの「勝率の高い順 上位10銘柄」と同じ順（top_ranked）で、
+  各研究とも1日最大3銘柄・同じ業種は最大2銘柄（利用者指定）
+- チャートはメールで画像が使えないため、表と色付きの箱で描いたローソク足と出来高（直近20営業日。Gmail は約100KBを超えると本文を切るため短め）
 - 情報として出すだけで、投資助言ではない
 """
 
@@ -31,12 +32,12 @@ def _yen(v):
     return f"{v:,.0f}円"
 
 
-def candle_chart(d, close, H=110, days=30, cw=6):
+def candle_chart(d, close, H=100, days=20, cw=6, tp=0.10):
     """日足（date, open, high, low, close［, volume］）から、メールで表示できる表のローソク足と出来高を作る"""
     d = d.dropna(subset=["open", "high", "low", "close"]).sort_values("date").tail(days)
     if len(d) < 5:
         return "<p style='color:#6b7280;font-size:12px'>チャートのデータが足りません</p>"
-    tgt = close * 1.10
+    tgt = close * (1 + tp)
     hi = max(float(d["high"].max()), tgt) * 1.004
     lo = min(float(d["low"].min()), close) * 0.996
     sc = H / (hi - lo)
@@ -79,8 +80,7 @@ def candle_chart(d, close, H=110, days=30, cw=6):
                 html.append(f'<div style="height:{h}px;width:1px;margin:auto;background:{col}"></div>')
             else:
                 html.append(f'<div style="height:{h}px;background:{TGT if k == "tgt" else BUY}"></div>')
-        cols.append('<td style="width:%dpx;padding:0 1px;vertical-align:top;font-size:0;line-height:0">%s</td>'
-                    % (cw, "".join(html)))
+        cols.append('<td width="%d" valign="top" style="padding:0 1px">%s</td>' % (cw, "".join(html)))
     # 出来高（下段の棒。上げた日＝薄い青・下げた日＝薄い赤）
     vrow = ""
     if "volume" in d.columns and d["volume"].notna().any() and float(d["volume"].max() or 0) > 0:
@@ -90,34 +90,31 @@ def candle_chart(d, close, H=110, days=30, cw=6):
             v = 0 if r.volume != r.volume else float(r.volume)
             h = max(1, int(round(v / vmax * VH))) if v > 0 else 0
             c = "#93c5fd" if r.close >= r.open else "#fca5a5"
-            vc.append('<td style="width:%dpx;padding:0 1px;vertical-align:bottom;font-size:0;line-height:0">'
-                      '<div style="height:%dpx"></div><div style="height:%dpx;background:%s"></div></td>'
-                      % (cw, VH - h, h, c))
+            vc.append('<td width="%d" valign="top" style="padding:0 1px"><div style="height:%dpx"></div>'
+                      '<div style="height:%dpx;background:%s"></div></td>' % (cw, VH - h, h, c))
         vrow = (f'<tr><td colspan="{len(d)}" style="height:4px;font-size:0;line-height:0;border-bottom:1px solid {LINE}"></td><td></td></tr>'
                 f'<tr style="height:{VH}px">{"".join(vc)}'
                 f'<td style="padding-left:4px;vertical-align:bottom;font-size:11px;line-height:14px;color:{SUB};white-space:nowrap">出来高</td></tr>')
     # 右端の目盛り（+10% と 直近の終値）
     lt, lb = max(0, yt - 6), max(yt + 8, yb - 6)
     lab = (f'<div style="height:{lt}px"></div>'
-           f'<div style="height:14px;font-size:11px;line-height:14px;color:{TGT};white-space:nowrap">+10% {tgt:,.0f}</div>'
+           f'<div style="height:14px;font-size:11px;line-height:14px;color:{TGT};white-space:nowrap">+{tp * 100:g}% {tgt:,.0f}</div>'
            f'<div style="height:{max(0, lb - lt - 14)}px"></div>'
            f'<div style="height:14px;font-size:11px;line-height:14px;color:{SUB};white-space:nowrap">終値 {close:,.0f}</div>')
     d0, d1 = d["date"].iloc[0], d["date"].iloc[-1]
     return ('<table role="img" aria-label="直近の日足チャート" cellpadding="0" cellspacing="0" border="0" '
             f'style="border-collapse:collapse;background:#fff;border:1px solid {LINE}">'
-            f'<tr><td style="padding:8px 0 4px 6px"><table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse">'
+            f'<tr><td style="padding:8px 0 4px 6px"><table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;font-size:0;line-height:0">'
             f'<tr style="height:{H}px">{"".join(cols)}'
             f'<td style="padding-left:4px;vertical-align:top;font-size:0;line-height:0">{lab}</td></tr>{vrow}</table></td></tr>'
             f'<tr><td style="padding:0 6px 6px;font-size:11px;color:{SUB}">'
             f'{d0:%m/%d} 〜 {d1:%m/%d}（直近{len(d)}営業日）</td></tr></table>')
 
 
-def build(ranked, names, last_date, basewin, warn, q, fmt_cond, code4, pct, hold):
-    """ranked = top_ranked(...) の上位（(ルール, 銘柄の行) の組）。(html, text, meta) を返す"""
-    jst = dt.timezone(dt.timedelta(hours=9))
-    made = dt.datetime.now(jst)
+def build_part(lab, desc, ranked, names, last_date, basewin, q, fmt_cond, code4, pct, hold, tp):
+    """1つの研究の欄（最大3銘柄）。ranked = (ルール, 銘柄の行) の組。もう一方の研究の欄と assemble で1通にまとめる"""
     ld = last_date.date() if hasattr(last_date, "date") else last_date
-    subject = f"今日の注目株TOP3（{ld:%m/%d}終値まで）｜株ルール研究"
+    tpt = f"+{tp * 100:g}%"
     cards, texts, codes = [], [], []
     for i, (r, row) in enumerate(ranked[:3], 1):
         code = str(row["code"])
@@ -126,42 +123,63 @@ def build(ranked, names, last_date, basewin, warn, q, fmt_cond, code4, pct, hold
         n, win, pnl = int(r["n"]), r["win"], r["pnl"]
         conds = [fmt_cond(*c) for c in r["conds"]]
         times = (win / basewin) if basewin else None
-        why = [f"過去5年、同じ条件の日に買うと <b>{n}回中 {pct(win)}</b> が{hold}営業日以内に+10%に届いた"
+        why = [f"過去5年、同じ条件の日に買うと <b>{n}回中 {pct(win)}</b> が{hold}営業日以内に{tpt}に届いた"
                + (f"（条件なしで買った場合は {pct(basewin)}）" if basewin else ""),
                f"1回あたりの平均損益は <b>{_spct(pnl, 2)}</b>（届かなかった回も含む）",
                "当てはまった条件：<br>" + "<br>".join("・" + escape(c) for c in conds[:6])
                + (f"<br>ほか{len(conds) - 6}個" if len(conds) > 6 else "")]
         now = f"前日比 {_spct(row.get('ret1'))}・20日間で {_spct(row.get('ret20'))}"
         d = q.loc[q["code"] == row["code"], ["date", "open", "high", "low", "close"] + (["volume"] if "volume" in q.columns else [])]
-        chart = candle_chart(d, close)
+        chart = candle_chart(d, close, tp=tp)
         cards.append(
             f'<tr><td style="padding:14px 16px;border-top:1px solid {LINE}">'
-            f'<div style="font-size:12px;color:{SUB}">{i}位　{escape(str(row.get("sector", "")))}</div>'
+            f'<div style="font-size:12px;color:{SUB}">{escape(lab)} {i}位　{escape(str(row.get("sector", "")))}</div>'
             f'<div style="font-size:18px;font-weight:700;color:{INK};margin:2px 0 6px">{escape(name)} '
             f'<span style="font-size:13px;color:{SUB};font-weight:400">({escape(code4(code))})</span></div>'
             f'<div style="font-size:14px;color:{INK};margin:0 0 4px">過去の勝率 '
             f'<b style="font-size:22px;color:{TGT}">{pct(win)}</b>'
             + (f' <span style="font-size:12px;color:{SUB}">（条件なしの約{times:.1f}倍）</span>' if times else "") + '</div>'
-            f'<div style="font-size:14px;color:{INK}">終値 <b>{_yen(close)}</b> → +10%で <b style="color:{TGT}">{_yen(close * 1.1)}</b></div>'
+            f'<div style="font-size:14px;color:{INK}">終値 <b>{_yen(close)}</b> → {tpt}で <b style="color:{TGT}">{_yen(close * (1 + tp))}</b></div>'
             f'<div style="font-size:12px;color:{SUB};margin:2px 0 8px">{escape(now)}</div>'
             f'{chart}'
             f'<div style="font-size:13px;font-weight:700;color:{INK};margin:10px 0 2px">選んだ理由</div>'
             f'<ul style="margin:0;padding-left:20px;font-size:13px;line-height:1.7;color:{INK}">'
             + "".join(f"<li>{w}</li>" for w in why) + "</ul></td></tr>")
-        texts.append(f"{i}位 {name}（{code4(code)}）{row.get('sector', '')}\n"
+        texts.append(f"{lab} {i}位 {name}（{code4(code)}）{row.get('sector', '')}\n"
                      f"  過去の勝率 {pct(win)}（{n}回）・平均損益 {_spct(pnl, 2)}\n"
-                     f"  終値 {_yen(close)} → +10%の水準 {_yen(close * 1.1)}／{now}\n"
+                     f"  終値 {_yen(close)} → {tpt}の水準 {_yen(close * (1 + tp))}／{now}\n"
                      f"  当てはまった条件：{'／'.join(conds)}")
         codes.append(code4(code))
     if not cards:
-        cards.append(f'<tr><td style="padding:16px;font-size:14px;color:{INK}">今日は、条件なしより過去の勝率が高いルールに'
+        cards.append(f'<tr><td style="padding:12px 16px;font-size:14px;color:{INK};border-top:1px solid {LINE}">今日は、条件なしより過去の勝率が高いルールに'
                      f'当てはまる銘柄がありませんでした。</td></tr>')
         texts.append("今日は、条件なしより過去の勝率が高いルールに当てはまる銘柄がありませんでした。")
+    return {"lab": lab, "desc": desc, "data_date": str(ld), "tpt": tpt, "hold": hold,
+            "cards": "".join(cards), "text": "\n\n".join(texts), "codes": codes}
+
+
+def assemble(parts, warn):
+    """研究①・②の欄を1通のメールにまとめる。(html, text, meta)"""
+    jst = dt.timezone(dt.timedelta(hours=9))
+    made = dt.datetime.now(jst)
+    dd = min(p["data_date"] for p in parts)
+    ld = dt.date.fromisoformat(dd)
+    subject = f"今日の注目株（研究①・②）{ld:%m/%d}終値まで｜株ルール研究"
     warn_html = ""
     if warn:
         warn_html = (f'<tr><td style="padding:10px 16px;background:#fff7ed;font-size:13px;color:#9a3412;border-top:1px solid {LINE}">'
                      "<b>海外市場の注意</b>：" + "。".join(escape(w) for w in warn) +
                      "。こうした日は、今朝の始値が大きく動くことがあります。</td></tr>")
+    secs, texts = [], []
+    for k, p in enumerate(parts):
+        col = "#1d4ed8" if k == 0 else "#7c3aed"
+        secs.append(
+            f'<tr><td style="padding:12px 16px;background:{col};color:#fff">'
+            f'<div style="font-size:16px;font-weight:700">{escape(p["lab"])}の注目株</div>'
+            f'<div style="font-size:12px;line-height:1.6;margin-top:2px">{escape(p["desc"])}'
+            f'（{p["data_date"][5:].replace("-", "/")}終値まで・最大3銘柄・同じ業種は2銘柄まで）</div></td></tr>'
+            + p["cards"])
+        texts.append(f"■{p['lab']}の注目株：{p['desc']}\n\n{p['text']}")
     html = (
         '<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1"></head>'
@@ -171,23 +189,24 @@ def build(ranked, names, last_date, basewin, warn, q, fmt_cond, code4, pct, hold
         f'border:1px solid {LINE};border-radius:8px;font-family:-apple-system,\'Hiragino Sans\',\'Meiryo\',sans-serif">'
         f'<tr><td style="padding:16px 16px 10px">'
         f'<div style="font-size:12px;color:{SUB}">株ルール研究｜{ld:%Y年%m月%d日}の終値までのデータ</div>'
-        f'<div style="font-size:20px;font-weight:700;color:{INK};margin-top:2px">今日の注目株 TOP3</div>'
-        f'<div style="font-size:13px;color:{SUB};margin-top:6px;line-height:1.6">研究で調べたルールのうち、過去5年で'
-        f'「<b>今朝の始値で買い、{hold}営業日以内に+10%に届いた割合</b>」が高い順です（同じ業種は2銘柄まで）。</div></td></tr>'
-        f'{warn_html}{"".join(cards)}'
+        f'<div style="font-size:20px;font-weight:700;color:{INK};margin-top:2px">今日の注目株</div>'
+        f'<div style="font-size:13px;color:{SUB};margin-top:6px;line-height:1.6">2つの研究それぞれで、過去5年に'
+        f'「<b>今朝の始値で買い、決めた日数以内に目標の上昇に届いた割合</b>」が高い順です。銘柄の上に、どちらの研究の結果かを書いています。</div></td></tr>'
+        f'{warn_html}{"".join(secs)}'
         f'<tr><td style="padding:10px 16px;border-top:1px solid {LINE};font-size:12px;color:{SUB};line-height:1.6">'
         f'チャートの見方：<span style="color:{UP}">■</span>上がった日　<span style="color:{DN}">■</span>下がった日　'
-        f'<span style="color:{TGT}">―</span>+10%（勝ちの水準）　<span style="color:{BUY}">―</span>直近の終値　下段の棒＝出来高</td></tr>'
+        f'<span style="color:{TGT}">―</span>目標（勝ちの水準）　<span style="color:{BUY}">―</span>直近の終値　下段の棒＝出来高</td></tr>'
         f'<tr><td style="padding:10px 16px 16px;border-top:1px solid {LINE};font-size:11px;color:{SUB};line-height:1.6">'
         '過去の統計で、たくさんのルールを試した中から選んでいるため、実際の勝率は表示より下がることがあります。'
         '手数料・税は含みません。投資助言ではありません。売買の判断と結果は、ご自身の責任でお願いします。<br>'
         '詳しくは <a href="https://hamaba0217-wq.github.io/kabu/" style="color:#2563eb">株ルール研究のサイト</a>'
         f'　／作成 {made:%m/%d %H:%M}</td></tr>'
         '</table></td></tr></table></body></html>')
-    text = (f"今日の注目株TOP3（{ld:%Y/%m/%d}の終値までのデータ）\n"
-            f"過去5年で「今朝の始値で買い、{hold}営業日以内に+10%に届いた割合」が高い順です。\n\n"
+    text = (f"今日の注目株（{ld:%Y/%m/%d}の終値までのデータ）\n"
+            "2つの研究それぞれで、過去5年に「今朝の始値で買い、決めた日数以内に目標の上昇に届いた割合」が高い順です。\n\n"
             + ("海外市場の注意：" + "。".join(warn) + "\n\n" if warn else "")
             + "\n\n".join(texts)
             + "\n\n投資助言ではありません。詳しくは https://hamaba0217-wq.github.io/kabu/\n")
-    meta = {"data_date": str(ld), "made": made.strftime("%Y-%m-%d %H:%M"), "subject": subject, "codes": codes}
+    meta = {"data_date": dd, "made": made.strftime("%Y-%m-%d %H:%M"), "subject": subject,
+            "parts": {p["lab"]: {"data_date": p["data_date"], "codes": p["codes"]} for p in parts}}
     return html, text, meta

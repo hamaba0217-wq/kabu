@@ -24,7 +24,7 @@ sys.path.insert(0, HERE)
 import rule_lab as L  # noqa: E402
 
 CACHE = os.path.join("output", "quick_features.pkl")
-REPORT = os.path.join("rules", "quick_report.md")
+REPORT = os.path.join(L.RDIR, "quick_report.md")   # 研究②（RULE_LAB_PROFILE=short）は rules/short/ に書く
 
 
 def _sig():
