@@ -3149,6 +3149,25 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
                           f"{pct(b['win'].mean() if len(b) else None)} | {pct(b['pnl'].mean() if len(b) else None, 2)} |")
     except Exception as e:
         md += ["", f"（決算発表からの日数別の集計に失敗: {e}）"]
+    # 担当2 152周目：配当の権利日（3月・9月末）まで30日以内かどうか別（手元8か月の3期目は9月の権利前の取引に偏っていたため。情報用）
+    try:
+        if "div_days" in q.columns:
+            _rows = [("採用ルール", t),
+                     ("土台(≤-15%×グロース以外×同業種急落)", dedup_trades(q, apply(q, [("ret20", "<=", -0.15), ("mkt_seg", "<=", 2), ("sec_crash", ">=", 0.15)]))),
+                     ("土台×決算後21〜45日", dedup_trades(q, apply(q, [("ret20", "<=", -0.15), ("mkt_seg", "<=", 2), ("sec_crash", ">=", 0.15), ("since_disc", ">=", 21), ("since_disc", "<=", 45)]))),
+                     ("≤-10%×同業種急落×急落業種数≥5×大陰線≥3", dedup_trades(q, apply(q, [("ret20", "<=", -0.1), ("sec_crash", ">=", 0.15), ("crash_sec_n", ">=", 5), ("big_dn20", ">=", 3)])))]
+            md += ["", "## 配当の権利日（3月・9月末）まで30日以内かどうか別（判定日 t の div_days。情報用）", "",
+                   "| ルール | ≤30日 取引数 | 勝率 | 平均損益 | ≥31日 取引数 | 勝率 | 平均損益 |", "|---|---|---|---|---|---|---|"]
+            for lab, tt in _rows:
+                if len(tt) == 0:
+                    md.append(f"| {lab} | 0 | - | - | 0 | - | - |")
+                    continue
+                _dd = q.loc[tt.index, "div_days"]
+                a, b = tt[(_dd <= 30).values], tt[(_dd > 30).values]
+                md.append(f"| {lab} | {len(a)} | {pct(a['win'].mean() if len(a) else None)} | {pct(a['pnl'].mean() if len(a) else None, 2)} | "
+                          f"{len(b)} | {pct(b['win'].mean() if len(b) else None)} | {pct(b['pnl'].mean() if len(b) else None, 2)} |")
+    except Exception as e:
+        md += ["", f"（配当の権利日までの日数別の集計に失敗: {e}）"]
     # 時期の集中
     per = t["date"].dt.to_period("M")
     mon = t.groupby(per).agg(n=("win", "size"), win=("win", "mean"), pnl=("pnl", "mean"))
