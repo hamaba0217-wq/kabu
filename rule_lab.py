@@ -2656,7 +2656,7 @@ def fmt_cond(f, op, th):
         return f"{DOW[int(th)]}曜日"
     if f == "dom":
         return f"{lab} {op} {th:g}日"
-    if f in ("days_hi20", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "pen_days", "crash_days", "cb_next", "hol_after", "disc_lag", "nfp_days", "msci_days"):
+    if f in ("days_hi20", "crash_d40", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "pen_days", "crash_days", "cb_next", "hol_after", "disc_lag", "nfp_days", "msci_days"):
         return f"{lab} {op} {th:g}日"
     if f in ("stress_n", "stress_off"):
         return f"{lab} {op} {th:g}個"
