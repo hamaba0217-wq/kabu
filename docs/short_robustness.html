@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="ja"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0B1120" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<title>研究②（短期） 採用ルールの点検｜株ルール研究</title>
+<style>
+    /* ===== デザインの基本（色・文字・余白）。端末の設定に合わせて暗い/明るい配色を切り替える ===== */
+    :root {
+      color-scheme: dark light;
+      --bg: #0B1120; --surface: #111A2E; --surface-2: #17223A; --border: #24324D;
+      --text: #E6EAF2; --muted: #9AA8BF; --primary: #6EA8FE; --primary-soft: rgba(110,168,254,.14);
+      --pos: #34D399; --pos-soft: rgba(52,211,153,.14); --neg: #F87171; --neg-soft: rgba(248,113,113,.14);
+      --warn: #FBBF24; --warn-soft: rgba(251,191,36,.14);
+      --up: #4C9BFF; --down: #FF5C5C; --chart-bg: #0E1628; --grid: #1D2942; --mark: #C08BFF; --line-buy: #A3AEC2;
+      --nav-bg: rgba(11,17,32,.92);
+      --radius: 12px; --shadow: 0 1px 2px rgba(0,0,0,.35);
+      --font: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", "Segoe UI", Meiryo, sans-serif;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #F3F5F9; --surface: #FFFFFF; --surface-2: #F1F4F9; --border: #DDE3EC;
+        --text: #0F172A; --muted: #51607A; --primary: #1D4ED8; --primary-soft: rgba(29,78,216,.08);
+        --pos: #047857; --pos-soft: rgba(4,120,87,.09); --neg: #B91C1C; --neg-soft: rgba(185,28,28,.08);
+        --warn: #8A5A00; --warn-soft: rgba(217,119,6,.10);
+        --up: #1E6FE0; --down: #E03A3A; --chart-bg: #FFFFFF; --grid: #EDF1F6; --mark: #7E22CE; --line-buy: #5B6474;
+        --nav-bg: rgba(255,255,255,.94); --shadow: 0 1px 3px rgba(15,23,42,.08);
+      }
+    }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body { font-family: var(--font); margin: 0; background: var(--bg); color: var(--text); line-height: 1.6; font-size: 16px; }
+    a { color: var(--primary); text-underline-offset: 2px; }
+    a:focus-visible, th:focus-visible, summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 20px 16px 8px; }
+    h1 { font-size: 1.45rem; line-height: 1.35; margin: 6px 0 10px; letter-spacing: .01em; }
+    h2 { font-size: 1.15rem; margin: 32px 0 10px; padding-top: 4px; display: flex; align-items: center; gap: 8px; }
+    h2::before { content: ""; width: 4px; height: 1.1em; border-radius: 2px; background: var(--primary); flex: none; }
+    h3 { font-size: 1.02rem; margin: 22px 0 8px; color: var(--text); }
+    b, strong { font-weight: 700; }
+    td, .px, .stat, .card, .meta, .date-badge { font-variant-numeric: tabular-nums; }
+
+    /* ===== 上部メニュー（スマホでは横にスクロール） ===== */
+    .nav { position: sticky; top: 0; z-index: 20; background: var(--nav-bg); backdrop-filter: saturate(160%) blur(10px);
+           -webkit-backdrop-filter: saturate(160%) blur(10px); border-bottom: 1px solid var(--border); }
+    .nav-in { max-width: 1120px; margin: 0 auto; display: flex; align-items: center; gap: 4px; padding: 6px 10px;
+              overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    .nav-in::-webkit-scrollbar { display: none; }
+    .brand { font-weight: 800; font-size: .95rem; color: var(--text); white-space: nowrap; padding: 0 10px 0 4px; margin-right: 4px;
+             border-right: 1px solid var(--border); }
+    .nav a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border-radius: 10px;
+             color: var(--muted); text-decoration: none; font-weight: 600; font-size: .9rem; white-space: nowrap;
+             transition: background-color .2s ease, color .2s ease; }
+    .nav a svg { width: 18px; height: 18px; flex: none; }
+    .nav a:hover { color: var(--text); background: var(--surface-2); }
+    .nav a.active { color: var(--primary); background: var(--primary-soft); }
+
+    /* ===== カード・バッジ・文字 ===== */
+    .date-badge, .meta { display: inline-flex; align-items: center; gap: 6px; background: var(--surface-2); color: var(--muted);
+             border: 1px solid var(--border); padding: 4px 12px; border-radius: 999px; font-size: .85rem; font-weight: 600; margin: 2px 0 14px; }
+    .card, .strategy-card, .no-data { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+             box-shadow: var(--shadow); padding: 16px 18px; margin-top: 12px; }
+    .card.strong { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); background:
+             linear-gradient(180deg, var(--primary-soft), transparent 140px), var(--surface); }
+    .card .name { font-weight: 700; font-size: 1.02rem; margin-bottom: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .card ul { margin: 6px 0; padding-left: 1.2em; } .card li { margin: 3px 0; }
+    .stat { color: var(--text); font-size: .93rem; margin: 6px 0; }
+    .no-data { text-align: center; color: var(--muted); padding: 32px 18px; }
+    .none { color: var(--muted); padding: 12px 0; }
+    .note { color: var(--muted); font-size: .82rem; margin-top: 18px; line-height: 1.7; }
+    .legend { font-size: .82rem; color: var(--muted); margin: 8px 0 0; line-height: 1.8; }
+    .legend .up { color: var(--up); font-weight: 700; } .legend .dn { color: var(--down); font-weight: 700; }
+    .c-buy { color: var(--line-buy); } .c-tp { color: var(--pos); } .c-sl { color: var(--neg); } .c-mk { color: var(--mark); font-weight: 700; }
+    .code { color: var(--muted); font-size: .85em; font-weight: 500; }
+    .pill, .badge-main, .badge-sub { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .8rem; font-weight: 700;
+             line-height: 1.6; white-space: nowrap; }
+    .pill, .badge-main { background: var(--primary-soft); color: var(--primary); }
+    .pill.up, .badge-sub { background: var(--pos-soft); color: var(--pos); }
+    .pill.down, .pill.dn { background: var(--neg-soft); color: var(--neg); }
+    .win, .pos, .price-tp { color: var(--pos); font-weight: 700; }
+    .lose, .neg, .price-sl { color: var(--neg); font-weight: 700; }
+    .track, .flat { color: var(--warn); font-weight: 700; }
+    .price-buy { font-weight: 700; }
+    .strategy-container { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+    .strategy-card { border-top: 3px solid var(--primary); margin-top: 0; }
+    .strategy-card.alt { border-top-color: var(--pos); }
+    .strategy-card h3 { margin-top: 0; color: var(--primary); } .strategy-card.alt h3 { color: var(--pos); }
+    .strategy-card p, .strategy-card ul { font-size: .9rem; } .strategy-card ul { color: var(--muted); padding-left: 1.2em; }
+
+    /* ===== 表 ===== */
+    .tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin-top: 12px; border: 1px solid var(--border);
+                 border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+    th, td { padding: 10px 12px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    th { position: sticky; top: 0; background: var(--surface-2); color: var(--muted); font-weight: 700; font-size: .8rem;
+         letter-spacing: .02em; }
+    th[data-sortable] { cursor: pointer; user-select: none; }
+    th[data-sortable]:after { content: " \2195"; opacity: .45; font-size: .85em; }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr { transition: background-color .15s ease; }
+    tbody tr:hover { background: var(--surface-2); }
+
+    /* ===== チャート ===== */
+    .chart-grid, .pick-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; margin-top: 14px; }
+    .chart-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+                  padding: 14px 14px 12px; min-width: 0; }
+    .chart-card .ttl { font-weight: 700; font-size: 1rem; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+    .chart-card .ttl .res { margin-left: auto; font-size: .85rem; }
+    .chart-card .sub { color: var(--muted); font-size: .8rem; margin: 2px 0 6px; }
+    .chart-card .px { font-size: .85rem; margin: 2px 0 8px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+    .chart-card .px .tp { color: var(--pos); font-weight: 600; } .chart-card .px .sl { color: var(--neg); font-weight: 600; }
+    svg.candles, svg.bars { width: 100%; height: auto; display: block; border-radius: 8px; }
+    svg.candles .bg, svg.bars .bg { fill: var(--chart-bg); }
+    svg .gl { stroke: var(--grid); } svg .ax { fill: var(--muted); }
+    svg.candles .u { fill: var(--up); stroke: var(--up); } svg.candles .d { fill: var(--down); stroke: var(--down); }
+    svg.candles .vu { fill: var(--up); opacity: .4; } svg.candles .vd { fill: var(--down); opacity: .4; }
+    svg .l-tp { stroke: var(--pos); } svg .t-tp { fill: var(--pos); }
+    svg .l-buy { stroke: var(--line-buy); } svg .t-buy { fill: var(--line-buy); }
+    svg .l-sl { stroke: var(--neg); } svg .t-sl { fill: var(--neg); }
+    svg .l-mk { stroke: var(--mark); } svg .t-mk { fill: var(--mark); font-weight: 700; } svg .p-mk { fill: var(--mark); stroke: var(--chart-bg); }
+    svg.bars .b { fill: var(--primary); } svg.bars .b.good { fill: var(--pos); } svg.bars .b.bad { fill: var(--neg); }
+    svg.bars .ref { stroke: var(--warn); } svg.bars .t-ref { fill: var(--warn); } svg.bars .lbl { fill: var(--text); }
+    .chart-none { color: var(--muted); font-size: .85rem; padding: 22px; text-align: center; background: var(--surface-2); border-radius: 8px; }
+    .bars-card { max-width: 560px; }
+    .lazy-chart { width: 100%; background: var(--chart-bg); border-radius: 8px; }
+
+    footer { margin-top: 40px; padding: 20px 16px 36px; text-align: center; font-size: .8rem; color: var(--muted); border-top: 1px solid var(--border); }
+
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+    /* ===== スマホ：表は縦積みカードにする（横スクロールなし） ===== */
+    @media (max-width: 640px) {
+      .wrap { padding: 14px 12px 8px; }
+      h1 { font-size: 1.25rem; } h2 { font-size: 1.06rem; margin-top: 26px; }
+      .brand { display: none; }
+      .nav a { padding: 0 10px; font-size: .84rem; }
+      .tablewrap { overflow-x: visible; border: none; background: transparent; box-shadow: none; }
+      table { font-size: .92rem; }
+      thead { position: absolute; left: -9999px; top: -9999px; }
+      table, tbody, tr, td { display: block; width: 100%; }
+      tr { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 10px; padding: 4px 14px; }
+      tbody tr:hover { background: var(--surface); }
+      td { text-align: right !important; white-space: normal; border-bottom: 1px dashed var(--border); padding: 9px 0 9px 44%; position: relative; min-height: 40px; }
+      td:last-child { border-bottom: none; }
+      td::before { content: attr(data-label); position: absolute; left: 0; width: 42%; text-align: left; color: var(--muted); font-weight: 600; font-size: .85rem; white-space: normal; }
+      .chart-grid, .pick-list, .strategy-container { grid-template-columns: 1fr; gap: 12px; }
+    }
+</style>
+</head><body>
+<nav class="nav" aria-label="ページ"><div class="nav-in"><span class="brand">株ルール研究</span><a href="index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>今日の候補</a><a href="ipo.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></svg>IPO注目</a><a href="recent.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>過去10日の推奨</a><a href="results.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 7l-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></svg>推奨のその後</a><a href="rules.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>研究①ルール</a><a href="short.html" class="active" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>研究②短期</a></div></nav>
+<main class="wrap">
+<h2>現在のルールの期間ごとの勝率（過去5年・3分割）</h2><div class='chart-card bars-card'><svg viewBox="0 0 400 180" class="bars" role="img" aria-label="現在のルールの期間ごとの勝率" xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="400" height="180" class="bg"/><text x="54" y="46" font-size="14" text-anchor="end" class="lbl">期間1</text><rect x="62" y="31" width="150.1" height="20" rx="4" class="b good"/><text x="218.1" y="46" font-size="14" font-weight="700" class="lbl">48.1%<tspan class="ax" font-size="11" font-weight="400"> 取引1106</tspan></text><text x="54" y="80" font-size="14" text-anchor="end" class="lbl">期間2</text><rect x="62" y="65" width="187.3" height="20" rx="4" class="b good"/><text x="255.3" y="80" font-size="14" font-weight="700" class="lbl">60.0%<tspan class="ax" font-size="11" font-weight="400"> 取引503</tspan></text><text x="54" y="114" font-size="14" text-anchor="end" class="lbl">期間3</text><rect x="62" y="99" width="203.7" height="20" rx="4" class="b good"/><text x="271.7" y="114" font-size="14" font-weight="700" class="lbl">65.3%<tspan class="ax" font-size="11" font-weight="400"> 取引631</tspan></text><text x="54" y="148" font-size="14" text-anchor="end" class="lbl">全体</text><rect x="62" y="133" width="173.5" height="20" rx="4" class="b good"/><text x="241.5" y="148" font-size="14" font-weight="700" class="lbl">55.6%<tspan class="ax" font-size="11" font-weight="400"> 取引2240</tspan></text><line x1="127.5" y1="22" x2="127.5" y2="166" class="ref" stroke-width="1.5" stroke-dasharray="4 3"/><text x="131.5" y="17" font-size="12" class="t-ref">条件なし 21.0%</text></svg><div class='legend'>緑＝条件なし（点線）より高い期間、赤＝低い期間。全体 勝率 55.6%・取引数 2240</div></div><h1>採用ルールの点検（偶然の当たりでないか）</h1>
+<p>情報として出すだけの点検結果です（採用基準 passes() には使っていません）。投資助言ではありません。</p>
+<p>更新 2026-12-03 10:05 ／ 基準（流動性のみ）勝率 21.0% n=137936</p>
+<h2>対象のルール</h2>
+<ul><li>20日平均売買代金 &gt;= 5億円</li><li>株価 &gt;= 200円</li><li>リスク除外（本業が黒字・債務超過でない・直近60日に1日-15%以下の急落なし）</li><li>市場全体の120日高値からの下落(中央値指数) &lt;= -15%</li></ul>
+<p>取引数 2240 ／ 勝率 55.6% ／ 平均損益 2.32%</p>
+<h2>年別</h2>
+<div class='tablewrap'><table><thead><tr><th>年</th><th>取引数</th><th>勝率</th><th>平均損益</th></tr></thead><tbody><tr><td>2022</td><td>1106</td><td>48.1%</td><td>1.96%</td></tr><tr><td>2024</td><td>503</td><td>60.0%</td><td>2.58%</td></tr><tr><td>2025</td><td>631</td><td>65.3%</td><td>2.74%</td></tr></tbody></table></div>
+<h2>時期の集中</h2>
+<ul><li>取引のあった日数 8 ／ 月数 4 ／ 週数 4</li><li>最多の1か月に 28% ／ 上位3か月に 78% ／ 上位3週に 78%</li></ul>
+<div class='tablewrap'><table><thead><tr><th>月</th><th>取引数</th><th>勝率</th><th>平均損益</th></tr></thead><tbody><tr><td>2025-04</td><td>631</td><td>65.3%</td><td>2.74%</td></tr><tr><td>2022-03</td><td>569</td><td>45.7%</td><td>1.59%</td></tr><tr><td>2022-01</td><td>537</td><td>50.7%</td><td>2.35%</td></tr><tr><td>2024-08</td><td>503</td><td>60.0%</td><td>2.58%</td></tr></tbody></table></div>
+<ul><li>上位1か月を除くと：取引数 1609 勝率 51.8% 平均損益 2.15%</li><li>上位3か月を除くと：取引数 503 勝率 60.0% 平均損益 2.58%</li></ul>
+<h2>買う日をずらしたとき（d=1 が本来のルール：翌営業日の始値）</h2>
+<div class='tablewrap'><table><thead><tr><th>買う日</th><th>取引数</th><th>勝率</th><th>平均損益</th></tr></thead><tbody><tr><td>1営業日後</td><td>2240</td><td>61.5%</td><td>3.10%</td></tr><tr><td>2営業日後</td><td>2240</td><td>64.2%</td><td>3.32%</td></tr><tr><td>3営業日後</td><td>2240</td><td>32.8%</td><td>0.99%</td></tr><tr><td>5営業日後</td><td>2240</td><td>38.3%</td><td>2.23%</td></tr></tbody></table></div>
+<h2>+10%に届いた日の中身（場中の高値だけの勝ちに頼っていないか。情報用）</h2>
+<div class='tablewrap'><table><thead><tr><th>区分</th><th>取引数</th><th>割合</th></tr></thead><tbody><tr><td>負け</td><td>862</td><td>38%</td></tr><tr><td>届いた日の終値も+10%以上</td><td>709</td><td>32%</td></tr><tr><td>届いた日の終値は+5%未満（高値だけ突出）</td><td>669</td><td>30%</td></tr></tbody></table></div>
+<ul><li>初めて届いた日（買った日=1日目）：1日目 268件、2日目 275件、3日目 622件、4日目 93件、5日目 120件（中央値 3日目）</li></ul>
+<h2>翌朝の寄り付きの窓別（信号日の終値→翌日の始値。情報用：判定日には分からない値）</h2>
+<div class='tablewrap'><table><thead><tr><th>翌朝の窓</th><th>取引数</th><th>勝率</th><th>平均損益</th></tr></thead><tbody><tr><td>-3%以下</td><td>44</td><td>75.0%</td><td>2.72%</td></tr><tr><td>-3%〜-1%</td><td>367</td><td>52.9%</td><td>2.16%</td></tr><tr><td>-1%〜+1%</td><td>475</td><td>40.4%</td><td>1.77%</td></tr><tr><td>+1%〜+3%</td><td>599</td><td>59.9%</td><td>2.96%</td></tr><tr><td>+3%〜+5%</td><td>291</td><td>68.7%</td><td>3.05%</td></tr><tr><td>+5%以上</td><td>464</td><td>57.8%</td><td>1.66%</td></tr></tbody></table></div>
+<h2>勝ちの定義を少し変えたとき（情報用。本来は +10%・20営業日）</h2>
+<div class='tablewrap'><table><thead><tr><th>利確</th><th>保有日数</th><th>取引数</th><th>勝率</th><th>平均損益</th><th>基準の勝率</th><th>基準との差</th></tr></thead><tbody><tr><td>+10%</td><td>20日</td><td>2239</td><td>61.4%</td><td>6.54%</td><td>25.7%</td><td>+35.7pt</td></tr><tr><td>+8%</td><td>20日</td><td>2239</td><td>73.7%</td><td>5.79%</td><td>34.2%</td><td>+39.5pt</td></tr><tr><td>+12%</td><td>20日</td><td>2239</td><td>51.3%</td><td>7.21%</td><td>19.3%</td><td>+31.9pt</td></tr><tr><td>+15%</td><td>20日</td><td>2239</td><td>37.9%</td><td>7.85%</td><td>13.0%</td><td>+24.8pt</td></tr><tr><td>+10%</td><td>10日</td><td>2240</td><td>42.1%</td><td>6.08%</td><td>13.5%</td><td>+28.6pt</td></tr><tr><td>+10%</td><td>15日</td><td>2239</td><td>56.1%</td><td>6.69%</td><td>20.1%</td><td>+36.0pt</td></tr><tr><td>+10%</td><td>25日</td><td>2239</td><td>66.1%</td><td>5.58%</td><td>30.5%</td><td>+35.5pt</td></tr></tbody></table></div>
+<h2>信号が出た日と同じ日に買った場合（日付の効果と銘柄選びの効果の分離）</h2>
+<div class='tablewrap'><table><thead><tr><th>同じ日に買う対象</th><th>取引数</th><th>勝率</th><th>平均損益</th></tr></thead><tbody><tr><td>流動性条件のみ（全銘柄）</td><td>2240</td><td>55.6%</td><td>2.32%</td></tr><tr><td>20日騰落 &lt;= -12% のみ</td><td>996</td><td>68.1%</td><td>2.57%</td></tr><tr><td>製造業のみ</td><td>992</td><td>57.1%</td><td>2.07%</td></tr><tr><td>採用ルール</td><td>2240</td><td>55.6%</td><td>2.32%</td></tr></tbody></table></div>
+<h2>信号日を単位にした不確かさ（同じ日の取引はまとめて当たり外れする）</h2>
+<ul><li>信号日 8 日・取引 2240 件。1日あたり最大 631 件（全体の 28%）</li><li>取引を独立とみなした場合の勝率の95%範囲：53.6%〜57.7%</li><li><b></b>：5%点 48.5%・2.5%点 47.5%・中央 55.6%</li><li>同 平均損益：5%点 1.89%・中央 2.33%</li><li>1日ずつ外したとき（ジャックナイフ）の勝率：最低 51.8%・最高 58.9%</li><li>信号日を等しく数えた勝率 57.2%・勝率が8割未満の日 6 日</li><li><b></b>：5%点 49.0%・中央 55.6%（局面が少ないほど幅は広い）</li></ul>
+<div class='tablewrap'><table><thead><tr><th>信号日</th><th>取引数</th><th>勝率</th><th>平均損益</th></tr></thead><tbody><tr><td>2025-04-07</td><td>631</td><td>65.3%</td><td>2.74%</td></tr><tr><td>2022-03-07</td><td>550</td><td>45.6%</td><td>1.58%</td></tr><tr><td>2022-01-27</td><td>537</td><td>50.7%</td><td>2.35%</td></tr><tr><td>2024-08-05</td><td>491</td><td>59.3%</td><td>2.54%</td></tr><tr><td>2024-08-06</td><td>12</td><td>91.7%</td><td>4.17%</td></tr><tr><td>2022-03-11</td><td>7</td><td>28.6%</td><td>1.48%</td></tr><tr><td>2022-03-09</td><td>6</td><td>16.7%</td><td>-0.20%</td></tr><tr><td>2022-03-08</td><td>6</td><td>100.0%</td><td>5.00%</td></tr></tbody></table></div>
+<h2>1日あたり上位N件だけ買った場合（情報用：同じ日に全部買わない場合の目安）</h2>
+<div class='tablewrap'><table><thead><tr><th>並べ方</th><th>1日の上限</th><th>取引数</th><th>勝率</th><th>平均損益</th></tr></thead><tbody><tr><td>20日騰落が大きく下げた順</td><td>3件</td><td>24</td><td>54.2%</td><td>1.38%</td></tr><tr><td>20日騰落が大きく下げた順</td><td>5件</td><td>40</td><td>60.0%</td><td>1.99%</td></tr><tr><td>20日騰落が大きく下げた順</td><td>10件</td><td>69</td><td>60.9%</td><td>1.82%</td></tr><tr><td>回転率が高い順</td><td>3件</td><td>24</td><td>62.5%</td><td>1.85%</td></tr><tr><td>回転率が高い順</td><td>5件</td><td>40</td><td>60.0%</td><td>1.79%</td></tr><tr><td>回転率が高い順</td><td>10件</td><td>69</td><td>60.9%</td><td>1.73%</td></tr><tr><td>時価総額が大きい順</td><td>3件</td><td>24</td><td>58.3%</td><td>2.41%</td></tr><tr><td>時価総額が大きい順</td><td>5件</td><td>40</td><td>57.5%</td><td>2.39%</td></tr><tr><td>時価総額が大きい順</td><td>10件</td><td>69</td><td>56.5%</td><td>1.99%</td></tr></tbody></table></div>
+<h2>上場一覧に無い銘柄（上場廃止など）の点検（情報用：業種・市場区分は現在の一覧から付けるため）</h2>
+<ul><li>期間中の銘柄 4624 のうち、現在の上場一覧に無く業種「不明」となる銘柄 298（ETF等を含む）。これらは採用ルールの製造業・グロース以外・同業種の条件で必ず外れる</li><li>下の表は採用ルールから業種・市場区分を使う条件を外した版：市場全体の120日高値からの下落(中央値指数) &lt;= -15%</li></ul>
+<div class='tablewrap'><table><thead><tr><th>対象</th><th>取引数</th><th>勝率</th><th>平均損益</th></tr></thead><tbody><tr><td>全期間・上場一覧にある銘柄</td><td>2102</td><td>56.1%</td><td>2.34%</td></tr><tr><td>全期間・上場一覧に無い銘柄</td><td>138</td><td>48.6%</td><td>1.90%</td></tr><tr><td>採用ルールの信号日・上場一覧にある銘柄</td><td>2102</td><td>56.1%</td><td>2.34%</td></tr><tr><td>採用ルールの信号日・上場一覧に無い銘柄</td><td>138</td><td>48.6%</td><td>1.90%</td></tr></tbody></table></div>
+<ul><li>同じ条件で、最終日より40日以上前なのに勝ち負けが付かない（保有中に値が途切れた）行：0</li></ul>
+<h2>相場の状態別（市場全体の下げの長さ・深さ）</h2>
+<div class='tablewrap'><table><thead><tr><th>区分</th><th>取引数</th><th>勝率</th><th>平均損益</th></tr></thead><tbody><tr><td>市場全体の120日高値からの経過日数(下げ相場の長さ) 61〜日</td><td>2240</td><td>55.6%</td><td>2.32%</td></tr><tr><td>市場全体の120日高値からの下落(中央値指数) -100%〜-20%</td><td>491</td><td>59.3%</td><td>2.54%</td></tr><tr><td>市場全体の120日高値からの下落(中央値指数) -20%〜-10%</td><td>1749</td><td>54.6%</td><td>2.25%</td></tr><tr><td>日本の市場全体の60日高値からの下落(中央値指数) -100%〜-15%</td><td>1122</td><td>62.7%</td><td>2.65%</td></tr><tr><td>日本の市場全体の60日高値からの下落(中央値指数) -15%〜-10%</td><td>561</td><td>51.7%</td><td>2.39%</td></tr><tr><td>日本の市場全体の60日高値からの下落(中央値指数) -10%〜-5%</td><td>557</td><td>45.4%</td><td>1.58%</td></tr></tbody></table></div>
+<h2>独立した局面ごと（信号日の間が30日より空いたら別の局面）</h2>
+<ul><li>局面の数 4 ／ 局面を等しく数えた勝率 55.4% ／ 平均損益 2.31% ／ 勝率50%未満の局面 1</li></ul>
+<div class='tablewrap'><table><thead><tr><th>開始</th><th>終了</th><th>取引数</th><th>勝率</th><th>平均損益</th></tr></thead><tbody><tr><td>2022-01-27</td><td>2022-01-27</td><td>537</td><td>50.7%</td><td>2.35%</td></tr><tr><td>2022-03-07</td><td>2022-03-11</td><td>569</td><td>45.7%</td><td>1.59%</td></tr><tr><td>2024-08-05</td><td>2024-08-06</td><td>503</td><td>60.0%</td><td>2.58%</td></tr><tr><td>2025-04-07</td><td>2025-04-07</td><td>631</td><td>65.3%</td><td>2.74%</td></tr></tbody></table></div>
+<h2>銘柄の集中</h2>
+<ul><li>銘柄数 870 ／ 最多銘柄 17190 が 4 回（0%）／ 上位10銘柄で 2%</li><li>業種の上位：電気機器 224回、小売業 199回、情報･通信業 194回、化学 172回、サービス業 140回</li></ul>
+<h2>条件を1つずつ外したとき</h2>
+<div class='tablewrap'><table><thead><tr><th>外した条件</th><th>取引数</th><th>勝率</th><th>平均損益</th><th>各期間(取引数:勝率)</th></tr></thead><tbody><tr><td>（外さない）</td><td>2240</td><td>55.6%</td><td>2.32%</td><td>1106:48.1% / 503:60.0% / 631:65.3%</td></tr><tr><td>市場全体の120日高値からの下落(中央値指数) &lt;= -15%</td><td>137936</td><td>21.0%</td><td>0.01%</td><td>39203:19.9% / 46100:19.3% / 52633:23.3%</td></tr></tbody></table></div>
+<h2>条件ごとの取引の入れ替わり（その条件を外した版との差）</h2>
+<p>条件を外すと増える取引（＝その条件が除いた取引）と、外すと消える取引（＝同一銘柄の重複除外で買う日がずれてその条件があるときだけ現れる取引）。入れ替わりが数件だけで勝率差が大きい条件は、少数の取引による偶然の疑い。</p>
+<div class='tablewrap'><table><thead><tr><th>条件</th><th>除いた取引</th><th>その勝率</th><th>その平均損益</th><th>条件があるときだけの取引</th><th>その勝率</th><th>外した版との勝率差</th></tr></thead><tbody><tr><td>市場全体の120日高値からの下落(中央値指数) &lt;= -15%</td><td>137523</td><td>20.9%</td><td>0.00%</td><td>1827</td><td>55.8%</td><td>+34.6pt</td></tr></tbody></table></div>
+<h2>同じ日の中での条件の効き（買う日の選別か、銘柄選びか。情報用）</h2>
+<p>その条件を外した版の取引を、条件を満たす／満たさないに分け、同じ信号日の中で勝率を比べる（日ごとの差を、その日の少ない側の件数で重みづけ）。全体の差が大きく同日の差が小さい条件は、主に「良い日を選ぶ」役で、独立した局面の数を減らしている。相場全体の値の条件は同じ日に差が出ないため「-」。</p>
+<div class='tablewrap'><table><thead><tr><th>条件</th><th>外した版の取引</th><th>満たす取引の勝率</th><th>満たさない取引の勝率</th><th>全体の差</th><th>同じ日の中の差</th><th>比べた日数</th><th>上回った日の割合</th></tr></thead><tbody><tr><td>市場全体の120日高値からの下落(中央値指数) &lt;= -15%</td><td>137936</td><td>53.5%</td><td>20.8%</td><td>+32.7pt</td><td>-</td><td>0</td><td>-</td></tr></tbody></table></div>
+<h2>閾値を少しずらしたとき（崖のように急に悪化するなら偶然の疑い）</h2>
+<div class='tablewrap'><table><thead><tr><th>条件 → ずらした値</th><th>取引数</th><th>勝率</th><th>平均損益</th><th>各期間(取引数:勝率)</th></tr></thead><tbody><tr><td>市場全体の120日高値からの下落(中央値指数) &lt;= -15% → 市場全体の120日高値からの下落(中央値指数) &lt;= -18%</td><td>491</td><td>59.3%</td><td>2.54%</td><td>0:- / 491:59.3% / 0:-</td></tr><tr><td>市場全体の120日高値からの下落(中央値指数) &lt;= -15% → 市場全体の120日高値からの下落(中央値指数) &lt;= -16.5%</td><td>1678</td><td>57.9%</td><td>2.49%</td><td>556:48.4% / 491:59.3% / 631:65.3%</td></tr><tr><td>市場全体の120日高値からの下落(中央値指数) &lt;= -15% → 市場全体の120日高値からの下落(中央値指数) &lt;= -13.5%</td><td>3831</td><td>44.9%</td><td>1.59%</td><td>2230:42.2% / 958:38.1% / 643:64.5%</td></tr><tr><td>市場全体の120日高値からの下落(中央値指数) &lt;= -15% → 市場全体の120日高値からの下落(中央値指数) &lt;= -12%</td><td>10313</td><td>30.7%</td><td>0.87%</td><td>4942:32.3% / 4726:24.4% / 645:65.3%</td></tr></tbody></table></div>
+<h2>閾値を緩めたときに増える取引の中身（増えた取引の勝率が採用ルールより10pt以上低いもの）</h2>
+<p>増えた取引が少数の信号日に集中していれば、閾値はその日を外すために選ばれた形（偶然の疑い）。多くの日に散らばっていれば、閾値に意味がある可能性が高い。同じ局面の数日前の日が増える場合は、買う時機が早すぎることを表す。</p>
+<ul><li>市場全体の120日高値からの下落(中央値指数) &lt;= -15% → 市場全体の120日高値からの下落(中央値指数) &lt;= -13.5%：増えた取引 2135 件・勝率 33.8%・平均損益 0.81%・信号日 13 日（最多の日に 27%）：2022-02-22 567件 33.9%、2022-03-04 549件 13.5%、2022-03-14 521件 72.7%、2024-09-11 424件 12.3%、2025-04-09 12件 25.0%、2022-03-15 12件 33.3%</li><li>市場全体の120日高値からの下落(中央値指数) &lt;= -15% → 市場全体の120日高値からの下落(中央値指数) &lt;= -12%：増えた取引 8646 件・勝率 25.3%・平均損益 0.54%・信号日 61 日（最多の日に 7%）：2024-11-27 636件 30.2%、2025-01-09 587件 8.9%、2024-12-17 581件 11.0%、2024-12-25 559件 20.6%、2022-05-12 530件 35.8%、2022-04-27 525件 34.5%</li></ul>
+<h2>条件を減らした簡単な版（勝率への影響が小さい条件から順に外す）</h2>
+<div class='tablewrap'><table><thead><tr><th>外した条件（累積）</th><th>残りの条件数</th><th>取引数</th><th>取引のあった週</th><th>勝率</th><th>平均損益</th><th>各期間(取引数:勝率)</th></tr></thead><tbody><tr><td>（元のルール）</td><td>1</td><td>2240</td><td>4</td><td>55.6%</td><td>2.32%</td><td>1106:48.1% / 503:60.0% / 631:65.3%</td></tr></tbody></table></div>
+<h2>速報に使った期間を除いた成績（seeds を見つけた手元データ 2026-04-01 以降を除く。情報用）</h2>
+<ul><li>採用ルール：除いた期間 2240件 55.6% ／ 速報の期間 0件 -</li></ul>
+<h2>日経寄りの効き目と NT の開きの大きさ（5年分。情報用）</h2>
+<p>NT の開き＝日経225−TOPIX(ETF)の日次騰落差の60日標準偏差。取引を開きの大きさで3等分し、日経寄り≥0.5 と &lt;0.5 の勝率を比べる。</p>
+<div class='tablewrap'><table><thead><tr><th>土台</th><th>NTの開き</th><th>日経寄り≥0.5 取引数</th><th>勝率</th><th>日経寄り&lt;0.5 取引数</th><th>勝率</th><th>差</th><th>年別の取引数</th></tr></thead><tbody><tr><td>≤-15%×グロース以外×同業種急落</td><td>小（0.47%以下）</td><td>534</td><td>50.7%</td><td>535</td><td>51.8%</td><td>-1.0pt</td><td>{2021: 121, 2022: 522, 2023: 127, 2024: 31, 2025: 268}</td></tr><tr><td>≤-15%×グロース以外×同業種急落</td><td>中（0.47〜0.69%）</td><td>346</td><td>49.1%</td><td>703</td><td>43.7%</td><td>+5.5pt</td><td>{2021: 132, 2022: 26, 2023: 14, 2024: 332, 2025: 171, 2026: 374}</td></tr><tr><td>≤-15%×グロース以外×同業種急落</td><td>大（0.69%超）</td><td>683</td><td>51.2%</td><td>371</td><td>39.4%</td><td>+11.9pt</td><td>{2024: 37, 2025: 5, 2026: 1012}</td></tr><tr><td>同上×回転率≥1.2%</td><td>小（0.47%以下）</td><td>269</td><td>54.3%</td><td>170</td><td>49.4%</td><td>+4.9pt</td><td>{2021: 65, 2022: 233, 2023: 53, 2024: 13, 2025: 75}</td></tr><tr><td>同上×回転率≥1.2%</td><td>中（0.47〜0.90%）</td><td>201</td><td>50.2%</td><td>235</td><td>47.2%</td><td>+3.0pt</td><td>{2021: 58, 2022: 21, 2023: 7, 2024: 133, 2025: 62, 2026: 155}</td></tr><tr><td>同上×回転率≥1.2%</td><td>大（0.90%超）</td><td>368</td><td>53.5%</td><td>68</td><td>47.1%</td><td>+6.5pt</td><td>{2026: 436}</td></tr><tr><td>同業種急落×ばらつき≥4%×回転率≥1.2%</td><td>小（0.49%以下）</td><td>226</td><td>59.7%</td><td>239</td><td>56.9%</td><td>+2.8pt</td><td>{2021: 133, 2022: 103, 2023: 16, 2025: 213}</td></tr><tr><td>同業種急落×ばらつき≥4%×回転率≥1.2%</td><td>中（0.49〜0.93%）</td><td>155</td><td>79.4%</td><td>310</td><td>61.9%</td><td>+17.4pt</td><td>{2021: 2, 2024: 105, 2026: 358}</td></tr><tr><td>同業種急落×ばらつき≥4%×回転率≥1.2%</td><td>大（0.93%超）</td><td>241</td><td>44.8%</td><td>129</td><td>33.3%</td><td>+11.5pt</td><td>{2026: 370}</td></tr></tbody></table></div>
+<h2>研究中の要因の同じ日の中での効き（5年分。情報用）</h2>
+<p>土台の取引を条件を満たす／満たさないに分け、同じ信号日の中で勝率を比べる（日ごとの差を少ない側の件数で重みづけ）。全体の差より同じ日の中の差がずっと小さい条件は、主に買う日を選ぶ役。</p>
+<div class='tablewrap'><table><thead><tr><th>土台</th><th>条件</th><th>満たす取引</th><th>その勝率</th><th>満たさない取引の勝率</th><th>全体の差</th><th>同じ日の中の差</th><th>比べた日数</th><th>上回った日の割合</th><th>満たす取引の信号日 / 土台の信号日</th></tr></thead><tbody><tr><td>20日騰落≤-15%</td><td>日経225寄りの度合い(TOPIXを除いた日経225−TOPIXの差への60日感応度) &gt;= 0.5</td><td>4148</td><td>42.1%</td><td>37.5%</td><td>+4.6pt</td><td>+6.8pt</td><td>721</td><td>42%</td><td>892 / 1167</td></tr><tr><td>20日騰落≤-15%</td><td>日経225寄りの度合い(TOPIXを除いた日経225−TOPIXの差への60日感応度) &gt;= 1</td><td>2867</td><td>42.3%</td><td>38.4%</td><td>+4.0pt</td><td>+6.7pt</td><td>661</td><td>42%</td><td>758 / 1167</td></tr><tr><td>20日騰落≤-15%</td><td>製造業</td><td>4412</td><td>41.9%</td><td>37.4%</td><td>+4.5pt</td><td>-0.4pt</td><td>746</td><td>36%</td><td>853 / 1167</td></tr><tr><td>20日騰落≤-15%</td><td>直近5日で最も大きい前日比の下げ &lt;= -5%</td><td>4116</td><td>45.5%</td><td>34.6%</td><td>+11.0pt</td><td>+7.9pt</td><td>697</td><td>45%</td><td>820 / 1167</td></tr><tr><td>20日騰落≤-15%</td><td>20日ボラ(日次) &gt;= +3%</td><td>4886</td><td>43.1%</td><td>35.4%</td><td>+7.7pt</td><td>+9.3pt</td><td>778</td><td>47%</td><td>1004 / 1167</td></tr><tr><td>20日騰落≤-15%</td><td>直近20日の大陰線(前日比-5%以下)の日数 &gt;= 3</td><td>2883</td><td>45.3%</td><td>36.9%</td><td>+8.4pt</td><td>+10.0pt</td><td>685</td><td>44%</td><td>752 / 1167</td></tr><tr><td>20日騰落≤-15%</td><td>売買の回転率(20日平均売買代金/時価総額) &gt;= +1.2%</td><td>4355</td><td>42.0%</td><td>37.4%</td><td>+4.7pt</td><td>+9.0pt</td><td>787</td><td>45%</td><td>1043 / 1167</td></tr><tr><td>20日騰落≤-15%</td><td>直近5日で下ヒゲ≥2%の日数 &gt;= 1</td><td>3703</td><td>45.6%</td><td>35.4%</td><td>+10.3pt</td><td>+8.1pt</td><td>734</td><td>45%</td><td>846 / 1167</td></tr><tr><td>20日騰落≤-15%</td><td>売買代金の5日平均/60日平均 &lt;= 1.2</td><td>6429</td><td>39.6%</td><td>39.9%</td><td>-0.4pt</td><td>+0.3pt</td><td>678</td><td>40%</td><td>1053 / 1167</td></tr><tr><td>20日騰落≤-15%</td><td>夜間(前日終値→始値)の20日累計騰落 &lt;= -10%</td><td>2799</td><td>45.1%</td><td>37.2%</td><td>+7.9pt</td><td>+2.5pt</td><td>632</td><td>38%</td><td>691 / 1167</td></tr><tr><td>20日騰落≤-15%</td><td>埋まっていない上の下窓までの距離(40日・窓なし=9.9) &lt;= +15%</td><td>3517</td><td>41.9%</td><td>38.2%</td><td>+3.7pt</td><td>-3.2pt</td><td>717</td><td>31%</td><td>817 / 1167</td></tr><tr><td>20日騰落≤-15%</td><td>信用買い残の4週変化率 &lt;= +0%</td><td>2871</td><td>43.4%</td><td>37.9%</td><td>+5.5pt</td><td>+1.2pt</td><td>703</td><td>35%</td><td>773 / 1167</td></tr><tr><td>20日騰落≤-15%</td><td>信用倍率(信用買い残/売り残・前週末) &gt;= 5</td><td>5232</td><td>39.8%</td><td>39.4%</td><td>+0.4pt</td><td>+0.0pt</td><td>817</td><td>36%</td><td>995 / 1167</td></tr><tr><td>≤-15%×グロース以外×同業種急落≥15%</td><td>日経225寄りの度合い(TOPIXを除いた日経225−TOPIXの差への60日感応度) &gt;= 0.5</td><td>1563</td><td>50.6%</td><td>45.4%</td><td>+5.2pt</td><td>+8.6pt</td><td>137</td><td>50%</td><td>206 / 292</td></tr><tr><td>≤-15%×グロース以外×同業種急落≥15%</td><td>日経225寄りの度合い(TOPIXを除いた日経225−TOPIXの差への60日感応度) &gt;= 1</td><td>1071</td><td>50.9%</td><td>46.5%</td><td>+4.4pt</td><td>+8.2pt</td><td>141</td><td>48%</td><td>177 / 292</td></tr><tr><td>≤-15%×グロース以外×同業種急落≥15%</td><td>製造業</td><td>2028</td><td>49.8%</td><td>44.8%</td><td>+5.0pt</td><td>-2.2pt</td><td>108</td><td>37%</td><td>176 / 292</td></tr><tr><td>≤-15%×グロース以外×同業種急落≥15%</td><td>直近5日で最も大きい前日比の下げ &lt;= -5%</td><td>1894</td><td>52.9%</td><td>40.7%</td><td>+12.1pt</td><td>+9.3pt</td><td>152</td><td>49%</td><td>207 / 292</td></tr><tr><td>≤-15%×グロース以外×同業種急落≥15%</td><td>20日ボラ(日次) &gt;= +3%</td><td>1926</td><td>49.1%</td><td>46.2%</td><td>+3.0pt</td><td>+9.0pt</td><td>163</td><td>44%</td><td>238 / 292</td></tr><tr><td>≤-15%×グロース以外×同業種急落≥15%</td><td>直近20日の大陰線(前日比-5%以下)の日数 &gt;= 3</td><td>1312</td><td>50.6%</td><td>46.1%</td><td>+4.5pt</td><td>+9.5pt</td><td>156</td><td>52%</td><td>189 / 292</td></tr><tr><td>≤-15%×グロース以外×同業種急落≥15%</td><td>売買の回転率(20日平均売買代金/時価総額) &gt;= +1.2%</td><td>1268</td><td>50.3%</td><td>46.4%</td><td>+3.9pt</td><td>+8.8pt</td><td>182</td><td>48%</td><td>241 / 292</td></tr><tr><td>≤-15%×グロース以外×同業種急落≥15%</td><td>直近5日で下ヒゲ≥2%の日数 &gt;= 1</td><td>1591</td><td>53.0%</td><td>42.8%</td><td>+10.2pt</td><td>+6.7pt</td><td>152</td><td>49%</td><td>207 / 292</td></tr><tr><td>≤-15%×グロース以外×同業種急落≥15%</td><td>売買代金の5日平均/60日平均 &lt;= 1.2</td><td>2280</td><td>46.8%</td><td>51.0%</td><td>-4.3pt</td><td>-0.1pt</td><td>132</td><td>40%</td><td>260 / 292</td></tr><tr><td>≤-15%×グロース以外×同業種急落≥15%</td><td>夜間(前日終値→始値)の20日累計騰落 &lt;= -10%</td><td>1414</td><td>53.4%</td><td>43.6%</td><td>+9.8pt</td><td>+5.2pt</td><td>156</td><td>42%</td><td>184 / 292</td></tr><tr><td>≤-15%×グロース以外×同業種急落≥15%</td><td>埋まっていない上の下窓までの距離(40日・窓なし=9.9) &lt;= +15%</td><td>1685</td><td>50.3%</td><td>45.3%</td><td>+4.9pt</td><td>-4.0pt</td><td>158</td><td>30%</td><td>205 / 292</td></tr><tr><td>≤-15%×グロース以外×同業種急落≥15%</td><td>信用買い残の4週変化率 &lt;= +0%</td><td>1267</td><td>50.7%</td><td>46.1%</td><td>+4.7pt</td><td>-0.3pt</td><td>167</td><td>33%</td><td>191 / 292</td></tr><tr><td>≤-15%×グロース以外×同業種急落≥15%</td><td>信用倍率(信用買い残/売り残・前週末) &gt;= 5</td><td>2105</td><td>48.1%</td><td>47.6%</td><td>+0.5pt</td><td>-0.6pt</td><td>168</td><td>35%</td><td>232 / 292</td></tr></tbody></table></div>
+</main>
+<footer>過去データの統計にもとづく情報です。投資助言ではありません。売買の判断と結果責任は利用者にあります（手数料・税は未考慮）。</footer>
+
+<script>
+document.querySelectorAll('table').forEach(function(tbl){
+  // スマホ縦積み用：各セルに見出しラベルを付与
+  var hs = Array.prototype.map.call(tbl.querySelectorAll('thead th'), function(th){
+    return th.textContent.replace(/[\u2191\u2193\u2195]/g,'').trim();
+  });
+  function relabel(){
+    tbl.querySelectorAll('tbody tr').forEach(function(tr){
+      Array.prototype.forEach.call(tr.cells, function(td,i){
+        if (hs[i] !== undefined) td.setAttribute('data-label', hs[i]);
+      });
+    });
+  }
+  relabel();
+  var ths = tbl.querySelectorAll('thead th[data-sortable]');
+  ths.forEach(function(th, idx){
+    var col = th.cellIndex;
+    var asc = true;
+    th.addEventListener('click', function(){
+      var tb = tbl.querySelector('tbody');
+      var rows = Array.prototype.slice.call(tb.querySelectorAll('tr'));
+      rows.sort(function(a,b){
+        var x = a.cells[col].getAttribute('data-v') || a.cells[col].innerText;
+        var y = b.cells[col].getAttribute('data-v') || b.cells[col].innerText;
+        var nx = parseFloat(String(x).replace(/[^0-9.\-]/g,''));
+        var ny = parseFloat(String(y).replace(/[^0-9.\-]/g,''));
+        var both = !isNaN(nx) && !isNaN(ny);
+        if (both) return asc ? nx-ny : ny-nx;
+        return asc ? String(x).localeCompare(String(y),'ja') : String(y).localeCompare(String(x),'ja');
+      });
+      rows.forEach(function(r){ tb.appendChild(r); });
+      asc = !asc;
+    });
+  });
+});
+</script>
+
+<script>
+(function(){
+  var els = document.querySelectorAll('.lazy-chart');
+  function show(el){ var t = el.querySelector('template'); if (t) { el.outerHTML = t.innerHTML; } }
+  if (!('IntersectionObserver' in window)) { els.forEach(show); return; }
+  var io = new IntersectionObserver(function(es){ es.forEach(function(e){ if (e.isIntersecting) { io.unobserve(e.target); show(e.target); } }); },
+                                    { rootMargin: '600px 0px' });
+  els.forEach(function(el){ io.observe(el); });
+})();
+</script>
+
+</body></html>
