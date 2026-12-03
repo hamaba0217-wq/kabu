@@ -111,6 +111,40 @@ def candle_chart(d, close, H=100, days=20, cw=6, tp=0.10):
             f'{d0:%m/%d} 〜 {d1:%m/%d}（直近{len(d)}営業日）</td></tr></table>')
 
 
+def spark_chart(d, close, tp=0.10, days=20):
+    """メール用の軽いチャート（文字の棒で描く終値と出来高）。Claude が本文を丸ごと写して送るので、表で描くローソク足（約12KB/銘柄）
+    では長すぎて送信が途中で止まった（2026-12-03 試し送信）。1銘柄 約1.5KB"""
+    d = d.dropna(subset=["close"]).sort_values("date").tail(days)
+    if len(d) < 5:
+        return f'<div style="font-size:12px;color:{SUB}">チャートのデータが足りません</div>'
+    bl = "▁▂▃▄▅▆▇█"
+    tgt = close * (1 + tp)
+    hi, lo = max(float(d["high"].max()), tgt), float(d["low"].min())
+
+    def row(vals, cols):
+        out, cur, buf = [], None, ""
+        for ch, c in zip(vals, cols):
+            if c != cur and buf:
+                out.append(f'<span style="color:{cur}">{buf}</span>'); buf = ""
+            cur = c; buf += ch
+        if buf:
+            out.append(f'<span style="color:{cur}">{buf}</span>')
+        return "".join(out)
+
+    up = (d["close"] >= d["open"]).tolist()
+    px = [bl[max(0, min(7, int(round((float(c) - lo) / (hi - lo) * 7))))] for c in d["close"]]
+    lines = [row(px, [UP if u else DN for u in up]) + f'<span style="color:{TGT}">┈</span>']
+    if "volume" in d.columns and float(d["volume"].max() or 0) > 0:
+        vm = float(d["volume"].max())
+        vv = [bl[max(0, min(7, int(round(float(v) / vm * 7))))] if v == v else bl[0] for v in d["volume"]]
+        lines.append(row(vv, ["#93c5fd" if u else "#fca5a5" for u in up]))
+    return (f'<div style="background:#fff;border:1px solid {LINE};padding:6px 8px">'
+            f'<div style="font-family:Menlo,Consolas,monospace;font-size:18px;line-height:20px;white-space:nowrap">'
+            + "<br>".join(lines) +
+            f'</div><div style="font-size:11px;color:{SUB};line-height:1.5;margin-top:2px">直近{len(d)}営業日の終値（上段・上端 {hi:,.0f}円／下端 {lo:,.0f}円・'
+            f'<span style="color:{TGT}">┈</span>=目標 {tgt:,.0f}円）と出来高（下段）</div></div>')
+
+
 def build_part(lab, desc, ranked, names, last_date, basewin, q, fmt_cond, code4, pct, hold, tp):
     """1つの研究の欄（最大3銘柄）。ranked = (ルール, 銘柄の行) の組。もう一方の研究の欄と assemble で1通にまとめる"""
     ld = last_date.date() if hasattr(last_date, "date") else last_date
@@ -130,7 +164,7 @@ def build_part(lab, desc, ranked, names, last_date, basewin, q, fmt_cond, code4,
                + (f"<br>ほか{len(conds) - 6}個" if len(conds) > 6 else "")]
         now = f"前日比 {_spct(row.get('ret1'))}・20日間で {_spct(row.get('ret20'))}"
         d = q.loc[q["code"] == row["code"], ["date", "open", "high", "low", "close"] + (["volume"] if "volume" in q.columns else [])]
-        chart = candle_chart(d, close, tp=tp)
+        chart = spark_chart(d, close, tp=tp)
         cards.append(
             f'<tr><td style="padding:14px 16px;border-top:1px solid {LINE}">'
             f'<div style="font-size:12px;color:{SUB}">{escape(lab)} {i}位　{escape(str(row.get("sector", "")))}</div>'
@@ -193,11 +227,11 @@ def assemble(parts, warn=None):
         f'<div style="font-size:12px;color:{SUB}">株ルール研究｜{ld:%Y年%m月%d日}の終値までのデータ</div>'
         f'<div style="font-size:20px;font-weight:700;color:{INK};margin-top:2px">今日の注目株</div>'
         f'<div style="font-size:13px;color:{SUB};margin-top:6px;line-height:1.6">2つの研究それぞれで、過去5年に'
-        f'「<b>今朝の始値で買い、決めた日数以内に目標の上昇に届いた割合</b>」が高い順です。銘柄の上に、どちらの研究の結果かを書いています。</div></td></tr>'
+        f'「<b>今朝の始値で買い、決めた日数以内に目標の上昇に届いた割合</b>」が高い順です。銘柄の上に、どちらの研究の結果かを書いています。過去の統計で、投資助言ではありません。</div></td></tr>'
         f'{warn_html}{"".join(secs)}'
         f'<tr><td style="padding:10px 16px;border-top:1px solid {LINE};font-size:12px;color:{SUB};line-height:1.6">'
-        f'チャートの見方：<span style="color:{UP}">■</span>上がった日　<span style="color:{DN}">■</span>下がった日　'
-        f'<span style="color:{TGT}">―</span>目標（勝ちの水準）　<span style="color:{BUY}">―</span>直近の終値　下段の棒＝出来高</td></tr>'
+        f'チャートの見方：棒の高さ＝終値（上段）と出来高（下段）。<span style="color:{UP}">■</span>上がった日　<span style="color:{DN}">■</span>下がった日　'
+        f'<span style="color:{TGT}">┈</span>目標（勝ちの水準）。詳しいローソク足はサイトでご覧ください。</td></tr>'
         f'<tr><td style="padding:10px 16px 16px;border-top:1px solid {LINE};font-size:11px;color:{SUB};line-height:1.6">'
         '過去の統計で、たくさんのルールを試した中から選んでいるため、実際の勝率は表示より下がることがあります。'
         '手数料・税は含みません。投資助言ではありません。売買の判断と結果は、ご自身の責任でお願いします。<br>'
