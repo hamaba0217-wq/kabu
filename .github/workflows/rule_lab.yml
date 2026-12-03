@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:                    # 研究担当がプログラムを更新したらすぐ検証
     branches: [main]
-    paths: ['rule_lab.py', 'macro.py', 'fetch_data.py', '.github/workflows/rule_lab.yml']
+    paths: ['rule_lab.py', 'macro.py', 'fetch_data.py', 'mail_report.py', '.github/workflows/rule_lab.yml']
 permissions:
   contents: write
 concurrency:
