@@ -158,8 +158,10 @@ def build_part(lab, desc, ranked, names, last_date, basewin, q, fmt_cond, code4,
             "cards": "".join(cards), "text": "\n\n".join(texts), "codes": codes}
 
 
-def assemble(parts, warn):
-    """研究①・②の欄を1通のメールにまとめる。(html, text, meta)"""
+def assemble(parts, warn=None):
+    """研究①・②の欄を1通のメールにまとめる。(html, text, meta)。warn を省くと欄に保存した海外市場の注意を使う"""
+    if warn is None:
+        warn = next((p.get("warn") for p in parts if p.get("warn")), [])
     jst = dt.timezone(dt.timedelta(hours=9))
     made = dt.datetime.now(jst)
     dd = min(p["data_date"] for p in parts)

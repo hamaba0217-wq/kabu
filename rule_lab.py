@@ -2841,13 +2841,29 @@ def write_mail(state, q, last_date):
             else f"{HOLD}営業日（約{PERIOD}）以内に{TPT}を狙う")
     part = mail_report.build_part(LAB, desc, picks, _listed_names(), last_date,
                                   (state.get("baseline") or {}).get("win"), q, fmt_cond, _code4, pct, HOLD, TP)
+    _, warn = overseas_panel()
+    part["warn"] = warn
     os.makedirs(RDIR, exist_ok=True)
     json.dump(part, open(MAIL_PART, "w", encoding="utf-8"), ensure_ascii=False)
+    # もう一方の研究の欄は、GitHub の最新（実行中にもう一方が push した分）を優先して読む（研究①②が同時に終わると古い欄になるため）
+    try:
+        subprocess.run(["git", "fetch", "-q", "origin", "main"], capture_output=True, timeout=60)
+    except Exception:
+        pass
     parts = []
     for f in (os.path.join("rules", "mail_part.json"), os.path.join("rules", "short", "mail_part.json")):
-        if os.path.exists(f):
-            parts.append(json.load(open(f, encoding="utf-8")))
-    _, warn = overseas_panel()
+        p_ = None
+        if os.path.normpath(f) != os.path.normpath(MAIL_PART):
+            r_ = subprocess.run(["git", "show", "origin/main:" + f.replace(os.sep, "/")], capture_output=True)
+            if r_.returncode == 0:
+                try:
+                    p_ = json.loads(r_.stdout.decode("utf-8"))
+                except Exception:
+                    p_ = None
+        if p_ is None and os.path.exists(f):
+            p_ = json.load(open(f, encoding="utf-8"))
+        if p_:
+            parts.append(p_)
     html, text, meta = mail_report.assemble(parts, warn)
     open(MAIL_HTML, "w", encoding="utf-8").write(html)
     open(MAIL_TXT, "w", encoding="utf-8").write(text)
