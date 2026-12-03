@@ -8,6 +8,7 @@ PCの手元データ（data/）で、仮説をすぐに確かめるための速�
     py quick_lab.py                 要因1つずつの成績 → rules/quick_report.md
     py quick_lab.py --only up_streak,vdry   指定した要因だけ表示（書き出しなし）
     py quick_lab.py --combo "ret20<=-0.2;vdry<=0.7"   条件の組み合わせを評価（書き出しなし）
+    py quick_lab.py --oos --combo "..."   上に加え、検証期間より後（未確定）の信号の+10%到達済み割合（期間外の途中経過）
 - 特徴量は output/quick_features.pkl にキャッシュする（rule_lab.py・データが変わると作り直す）。
 """
 import argparse
@@ -95,10 +96,38 @@ def compare_5y(rows, path=os.path.join("rules", "feature_report.md")):
     return out
 
 
+def oos_report(q, cs, d1):
+    """担当2 190周目：検証期間（勝ち負けが確定した期間）より後の信号の途中経過（情報用）。
+    1銘柄は最初の信号だけ。翌営業日の始値で買い、最新日までの高値が+10%に届いたかを数える（届いたものは勝ちで確定、
+    届いていないものはまだ途中）。速報で見つけた条件の、見つけた期間の外での当たり方の目安"""
+    cols = ["code", "date", "open", "high", "close"]
+    s = q.loc[(q["date"] > d1) & L.apply(q, cs), ["code", "date"]].sort_values("date").drop_duplicates("code")
+    if s.empty:
+        return "期間外の信号なし"
+    px = q.loc[q["code"].isin(s["code"]) & (q["date"] > d1), cols].sort_values(["code", "date"])
+    res = []
+    for code, dd in zip(s["code"], s["date"]):
+        p = px[(px["code"] == code) & (px["date"] > dd)].head(20)
+        if p.empty:
+            continue
+        b = p["open"].iloc[0]
+        res.append((dd, bool((p["high"] >= b * 1.1).any()), p["close"].iloc[-1] / b - 1, len(p)))
+    if not res:
+        return "期間外の信号は翌日のデータ待ち"
+    r = pd.DataFrame(res, columns=["date", "hit", "now", "days"])
+    g = r.groupby("date")["hit"].agg(["size", "mean"])
+    nh = r.loc[~r["hit"], "now"]
+    return (f"期間外（{d1.date()}より後）{len(r)}件・信号日{len(g)}日：+10%到達済み {r['hit'].mean() * 100:.1f}%"
+            f"（信号日均等 {g['mean'].mean() * 100:.1f}%、経過{r['days'].min()}〜{r['days'].max()}営業日"
+            + (f"、未到達の現在損益の中央値 {nh.median() * 100:+.1f}%" if len(nh) else "") + "）")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--combo", default="")
+    ap.add_argument("--oos", action="store_true",
+                    help="--combo と一緒に：検証期間より後（勝ち負けが未確定）の信号の、最新日までの+10%到達済み割合も出す")
     a = ap.parse_args()
 
     q = features()
@@ -118,6 +147,8 @@ def main():
             print(" かつ ".join(L.fmt_cond(*c) for c in cs))
             print(f"  n={r['n']} 勝率 {L.pct(r.get('win'))} 平均損益 {L.pct(r.get('pnl'), 2)} "
                   f"各期間 {[(s['n'], L.pct(s['win']), L.pct(s['pnl'], 2)) for s in r.get('splits', [])]}")
+            if a.oos:
+                print("  " + oos_report(q, cs, d1))
         return
 
     only = {x.strip() for x in a.only.split(",") if x.strip()}
