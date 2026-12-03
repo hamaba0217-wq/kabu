@@ -18,6 +18,7 @@
 | 有望な組み合わせを Actions に優先検証させる | rules/seeds.json | 研究担当が追記。rule_lab.py が最優先で検証 |
 | トップページ（今日の候補・勝率の高い順 上位10銘柄・海外市場・チャート） | web_report.py ＋ rule_lab.py --splice-top（毎時の rule_lab が作った下書き rules/top_block.html を貼る）→ docs/index.html | GitHub Actions `top_page.yml`。利用者指定で平日 朝8時・16時だけ。GitHub の定時実行は数時間遅れるので、PC の定期タスク kabu-page-trigger が 7時台・15時台に rule_lab.yml → top_page.yml の順に起動する。定時実行は予備（直近5時間に更新済みなら何もしない） |
 | 別枠テーマA（当日買い vs 翌朝買い） | intraday_lab.py → rules/intraday_report.md | GitHub Actions `intraday.yml`（平日 深夜2:40。トップページの実行から分けた＝メモリ不足でトップまで失敗扱いになったため） |
+| 平日朝のメール「今日の注目株TOP3」（利用者と家族宛て・2026-12-03 利用者の依頼） | rule_lab.py の write_mail（mail_report.py）→ rules/mail_top3.html・.txt・.json。並びはトップの上位10銘柄と同じ順で、1日最大3銘柄・同じ業種は最大2銘柄 | 毎回の rule_lab が本文を作り、Claude のクラウド定期実行（平日8:15）が Gmail で送る。宛先・選び方は利用者の指定なので変えない |
 
 **勝ちの定義（利用者指定・変更禁止）**：シグナル翌営業日の始値で買い、20営業日以内に高値が+10%に届けば勝ち。届かなければ20営業日目の終値で売る。
 

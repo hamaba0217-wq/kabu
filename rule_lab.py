@@ -2753,6 +2753,32 @@ def _listed_names():
     return {}
 
 
+# 2026-12-03 利用者の依頼：平日朝8:15に「今日の注目株TOP3」をメールで送る（本文はここで作り、送信はクラウドの定期実行）
+MAIL_HTML = os.path.join("rules", "mail_top3.html")
+MAIL_TXT = os.path.join("rules", "mail_top3.txt")
+MAIL_JSON = os.path.join("rules", "mail_top3.json")
+
+
+def write_mail(state, q, last_date):
+    import mail_report
+    _, warn = overseas_panel()
+    # 利用者指定（2026-12-03）：1日最大3銘柄、同じ業種は最大2銘柄まで（勝率の高い順に選び、3つ目の同業種は飛ばす）
+    picks, per = [], {}
+    for r, row in top_ranked(state, q, last_date, k=30):
+        sec = str(row["sector"])
+        if per.get(sec, 0) >= 2:
+            continue
+        per[sec] = per.get(sec, 0) + 1
+        picks.append((r, row))
+        if len(picks) >= 3:
+            break
+    html, text, meta = mail_report.build(picks, _listed_names(), last_date,
+                                         (state.get("baseline") or {}).get("win"), warn, q, fmt_cond, _code4, pct, HOLD)
+    open(MAIL_HTML, "w", encoding="utf-8").write(html)
+    open(MAIL_TXT, "w", encoding="utf-8").write(text)
+    json.dump(meta, open(MAIL_JSON, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+
+
 def _split_bars(champ, base):
     """現ルールの3分割の勝率を横棒で（点線＝条件なしの勝率）"""
     try:
@@ -3655,7 +3681,7 @@ def git_push(msg):
         print("git", " ".join(a), "->", r.returncode, (r.stdout + r.stderr).strip()[:300])
         return r.returncode
     run("add", *[p for p in (RULES_MD, RULES_HTML, STATE, os.path.join("rules", "feature_report.md"), ROBUST_MD, ROBUST_HTML,
-                             SIG_HTML, INDEX_HTML, TOP_STAGE)
+                             SIG_HTML, INDEX_HTML, TOP_STAGE, MAIL_HTML, MAIL_TXT, MAIL_JSON)
                  if os.path.exists(p)])
     if run("commit", "-m", msg) != 0:
         return
@@ -3747,6 +3773,11 @@ def main():
         print(f"{TOP_STAGE} を更新（トップの欄の下書き）")
     except Exception as e:
         print("トップの欄の下書きの作成に失敗:", e)
+    try:   # 平日朝8:15のメール「今日の注目株TOP3」の本文（Claude のクラウド定期実行がこれを読んで送る）
+        write_mail(state, q, last_date)
+        print(f"{MAIL_HTML} を更新（朝のメールの本文）")
+    except Exception as e:
+        print("朝のメールの本文の作成に失敗:", e)
     print("rules/RULES.md・docs/rules.html を更新" + ("・トップページの欄を更新" if a.page_only else ""))
     if a.push:
         if improved:
