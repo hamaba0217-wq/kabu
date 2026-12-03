@@ -32,7 +32,10 @@ def _sig():
     for f in ("raw_quotes.pkl", "fin.pkl", "macro.pkl", "listed.pkl"):
         p = os.path.join("data", f)
         if os.path.exists(p):
-            h.update(f"{f}{os.path.getmtime(p)}{os.path.getsize(p)}".encode())
+            if f == "macro.pkl":   # 担当2：計算のたびに外部指標を取り直して書き直されるため、時刻でなく中身で判定（毎回キャッシュが外れるのを防ぐ）
+                h.update(f.encode() + hashlib.md5(open(p, "rb").read()).digest())
+            else:
+                h.update(f"{f}{os.path.getmtime(p)}{os.path.getsize(p)}".encode())
     return h.hexdigest()
 
 
@@ -47,7 +50,7 @@ def features():
             pass
     q = L.add_features(L.load_data(False))
     os.makedirs("output", exist_ok=True)
-    pd.to_pickle({"sig": sig, "q": q}, CACHE)
+    pd.to_pickle({"sig": _sig(), "q": q}, CACHE)   # 計算中に macro.pkl が取り直されるので、計算後の中身で記録
     return q
 
 
