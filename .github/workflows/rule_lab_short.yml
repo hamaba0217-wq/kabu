@@ -38,6 +38,17 @@ jobs:
         env:
           JQUANTS_API_KEY: ${{ secrets.JQUANTS_API_KEY }}
           FETCH_MINUTES: '60'
+      # 2026-12-05 担当3：5年分の表が実行機のメモリ（16GB）を越えて「ルール探索」が8〜12分で打ち切られるため、
+      # ディスク上の予備メモリ（スワップ）を16GBに広げる（計算の中身・結果は変わらない。遅くなるだけ）
+      - name: スワップを広げる（メモリ不足での打ち切り対策）
+        run: |
+          sudo swapoff -a || true
+          sudo rm -f /mnt/swapfile /swapfile || true
+          sudo fallocate -l 16G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -h
       - name: ルール探索（研究②）
         run: |
           git config user.name "rule-lab-short-bot"
