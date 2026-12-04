@@ -2051,6 +2051,7 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
         q["sec_cap_xs"] = q["sec_cap_pk5"] - q["mkt_cap_pk5"]
     else:
         q["sec_cap3_pk5"] = q["sec_cap8_pk5"] = q["sec_cap_xs"] = np.nan
+    q = _shrink(q)   # 2026-12-05 担当3：後半の要因（float64）が増えたため途中でも縮める（Actions の 16GB 対策。最後の _shrink と同じ処理）
     # 仮説(担当2 55周目)：市場全体の信用買い残の4週変化（銘柄の中央値）。個人が買い増している局面の急落は戻りにくいか（局面の変数）
     if "mg_long_chg4" in q.columns:
         _mg = q["mg_long_chg4"].where(~q["etf"] & q["mg_long_chg4"].notna() & (q["tv20"] >= 5e8))
@@ -2080,6 +2081,7 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
     _r5 = _gd.transform(lambda s: s.rolling(5, min_periods=1).mean())
     _r20 = _gd.transform(lambda s: s.shift(5).rolling(15, min_periods=3).mean())
     q["dn_vol_dry"] = _r5 / _r20.replace(0, np.nan)
+    q = _shrink(q)   # 2026-12-05 担当3：後半の要因（float64）が増えたため途中でも縮める（Actions の 16GB 対策。最後の _shrink と同じ処理）
     # 仮説(2026-12-05 担当1 213周目・投資家心理)：価格と出来高の20日相関（日次騰落と log(出来高/20日平均出来高) の相関）。
     # マイナスが大きい＝下げた日ほど商いが膨らむ（狼狽売り・投げが続いている）、プラス＝上げた日に商い（買い集め）。
     # 業種の中央値と、それとの差も見る（業種ぐるみの投げか、その銘柄だけか）。t 終値で確定
