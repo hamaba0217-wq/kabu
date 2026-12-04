@@ -183,6 +183,12 @@ def _ljoin(q: pd.DataFrame, right, on, how: str = "left") -> pd.DataFrame:
     return q
 
 
+def _sdcol(q: pd.DataFrame, s: pd.Series):
+    """q.join(s, on=["sector", "date"]) と同じ値の列を、表全体を複製せずに返す（2026-12-05 担当3：12/3 23時以降の
+    q = q.join(...) 4か所が5年分で表全体を複製し、Rule Lab がメモリ16GB超えで止まっていた対策）"""
+    return s.reindex(pd.MultiIndex.from_arrays([q["sector"], q["date"]])).to_numpy()
+
+
 def _shrink(q: pd.DataFrame) -> pd.DataFrame:
     """メモリ節約：小数の列を float32 に（5年分×多数の要因で GitHub のサーバーのメモリ16GBを超えないように）"""
     for c in q.columns[q.dtypes == "float64"]:
@@ -517,6 +523,13 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
     ctx["div_days"] = dvd
     ctx["div_after"] = dva
     ctx.index.name = "date"
+    # 2026-12-05 担当3：12/3 23時（bbb4744）以降に要因が約50列増え、Rule Lab の「ルール探索」が2〜9分で cancelled（メモリ16GB超えの形）
+    # が続いていたための対策。相場全体の列（約30列）を表に合流する前に float32 にし、q もここで縮める
+    # （どの列もあとの _shrink で float32 になるので、縮める時点が早まるだけ）
+    q = _shrink(q)
+    _f64 = [c for c in ctx.columns if ctx[c].dtype == "float64"]
+    if _f64:
+        ctx[_f64] = ctx[_f64].astype("float32")
     q = _ljoin(q, ctx.reset_index(), on="date", how="left")
     # --- 業種内での相対的な強さ ---
     sec = q.groupby(["date", "sector"])["ret20"].transform("median")
@@ -783,6 +796,7 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
     except Exception as e:
         print(f"[警告] PBR・予想修正なし: {e}")
     # 仮説(2026-11-21 7回目)：業種ローテーション＝業種全体の20日騰落（中央値）
+    q = _shrink(q)   # 2026-12-05 担当3：決算・信用残などの合流列（float64）をここで縮め、後半のメモリの山を下げる
     q["sec20"] = q.groupby(["date", "sector"])["ret20"].transform("median")
     # 仮説(2026-12-04 担当1 197周目)：業種のローテーションの強さ＝33業種の20日騰落（中央値）の順位と、その20営業日前の順位の相関
     # （マイナス＝主役の業種が入れ替わった、プラス＝同じ業種が勝ち続け・負け続け）。急落が「資金の移動」によるものか、
@@ -1366,7 +1380,7 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
         if "op_yield" in q.columns:
             _so = q.groupby(["sector", "date"])["sec_opy_rel"].first().sort_index()
             _so = _so.groupby(level=0).shift(40).rename("sec_opy_pre")
-            q = q.join(_so, on=["sector", "date"])
+            q[_so.name] = _sdcol(q, _so)
         else:
             q["sec_opy_pre"] = np.nan
         # 仮説(2026-12-03 担当1 176周目)：業種の予想営業利益率の中央値−市場の中央値（高収益の業種か）。172周目の「業種の割高さ」が
@@ -1382,7 +1396,7 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
             q["opy_rank_sec"] = q["op_yield"].groupby([q["date"], q["sector"]]).rank(pct=True)
             _so2 = q.groupby(["sector", "date"])["sec_opy_rel"].first().sort_index()
             _so2 = (_so2 - _so2.groupby(level=0).shift(20)).rename("sec_opy_chg20")
-            q = q.join(_so2, on=["sector", "date"])
+            q[_so2.name] = _sdcol(q, _so2)
         else:
             q["opy_rank_sec"] = q["sec_opy_chg20"] = np.nan
         if "sales_yld" in q.columns:
@@ -1750,13 +1764,13 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
     if "sector" in q.columns:
         _ssh = _sh.groupby([q["sector"], q["date"]]).mean().sort_index()
         _ssh20 = _ssh.groupby(level=0).transform(lambda x: x.rolling(20, min_periods=15).mean()).rename("sec_stop_hi20")
-        q = q.join(_ssh20, on=["sector", "date"])
+        q[_ssh20.name] = _sdcol(q, _ssh20)
         q["sec_stop_rel20"] = q["sec_stop_hi20"] - q["date"].map(_msh.rolling(20, min_periods=15).mean())
         # 仮説(2026-12-04 担当1 201周目)：業種の投げ＝同じ業種でストップ安で引けた銘柄の割合（5日平均）。業種ぐるみの投げ売りが
         # 起きたか（需給の売り切り）。t の確定値のみ
         _ssl = _sl.groupby([q["sector"], q["date"]]).mean().sort_index()
         _ssl5 = _ssl.groupby(level=0).transform(lambda x: x.rolling(5, min_periods=4).mean()).rename("sec_stop_lo5")
-        q = q.join(_ssl5, on=["sector", "date"])
+        q[_ssl5.name] = _sdcol(q, _ssl5)
     else:
         q["sec_stop_hi20"] = q["sec_stop_rel20"] = q["sec_stop_lo5"] = np.nan
     # 仮説(2026-11-22 担当2)：20日の下げのうち決算発表後の反応が占める割合（決算が原因の下げか、地合い・需給の下げか）。
