@@ -4774,6 +4774,24 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
         if min(x["win"] for x in sp_) <= min(x["win"] for x in ch_["splits"]):
             return "最悪期間の勝率が採用ルール以下"
         return "基準内"
+
+    # 担当3 2026-12-16：推奨は20日ボラ0.8〜4%の銘柄だけから選ぶので、seeds の取引をその幅の内と外に分けた5年分（情報用）
+    def _volsplit(tt_):
+        try:
+            if "vol20" not in q.columns or "idx" not in tt_.columns:
+                return None
+            v_ = q.loc[tt_["idx"].values, "vol20"].to_numpy(float)
+            inn = (v_ >= 0.008) & (v_ <= 0.04)
+            out_ = []
+            for m_ in (inn, ~inn):
+                s_ = tt_[m_]
+                out_.append((int(len(s_)), float(s_["win"].mean()) if len(s_) else None,
+                             float(s_["pnl"].mean()) if len(s_) else None,
+                             float(s_["pnl"].quantile(0.1)) if len(s_) >= 10 else None,
+                             int(pd.to_datetime(s_["date"]).dt.normalize().nunique()) if len(s_) else 0))
+            return out_
+        except Exception:
+            return None
     for s in seeds:
         cs = [list(c) for c in s.get("conds", [])]
         tt = dedup_trades(q, apply(q, cs))
@@ -4804,7 +4822,7 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
         srows.append((tt["win"].mean(), len(tt), tt["pnl"].mean(), wk.size, wk.iloc[:3].sum() / len(tt), epn,
                       " かつ ".join(fmt_cond(*c) for c in cs), qw["mean"].mean(), len(qw),
                       (qw5["mean"].min() if len(qw5) else None), b5, spt_, why_,
-                      len(gdw), float(_dm.mean()), float(gdw["size"].max() / len(tt)), cs))
+                      len(gdw), float(_dm.mean()), float(gdw["size"].max() / len(tt)), cs, _volsplit(tt)))
         _is = pd.to_datetime(tt["date"]) >= QUICK_FROM
         oos_rows.append((float(tt["win"].mean()), len(tt), int((~_is).sum()),
                          float(tt.loc[~_is, "win"].mean()) if (~_is).any() else None, int(_is.sum()),
@@ -4865,6 +4883,22 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
                        "| 群A 取引数 | 群A 勝率 | 群B 取引数 | 群B 勝率 | 差 | 銘柄数 A/B | 条件 |", "|---|---|---|---|---|---|---|"] + hrow
         except Exception as e:
             md += ["", f"（銘柄を2群に分けた集計は失敗：{e}）"]
+    try:
+        _vr = [r for r in srows if len(r) > 17 and r[17] and r[1] >= 300 and r[5] >= 10 and r[17][0][0] >= 30]
+        if _vr:
+            _vr.sort(key=lambda r: -(r[17][0][2] or -9))
+            md += ["", f"## 推奨のボラの幅（20日ボラ0.8〜4%）の内と外に分けた seeds（取引300件以上・局面10回以上で、幅の内に30件以上の {len(_vr)} 個、幅の内の平均損益の高い順 上位25。情報用・担当3）", "",
+                   "推奨は20日ボラ0.8〜4%の銘柄だけから選ぶ。5年分で強い seeds でも、その幅の内の取引が少ない・成績が悪いなら推奨には効かない。", "",
+                   "| 幅の内 取引数 | 勝率 | 平均損益 | 下位10% | 信号日 | 幅の外 取引数 | 勝率 | 平均損益 | 下位10% | 全体の平均損益 | 局面 | 条件 |",
+                   "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+            md += [f"| {a[0]} | {pct(a[1])} | {pct(a[2], 2)} | {pct(a[3], 1)} | {a[4]} | {b[0]} | {pct(b[1])} | {pct(b[2], 2)} | {pct(b[3], 1)} | {pct(r[2], 2)} | {r[5]} | {r[6]} |"
+                   for r in _vr[:25] for a, b in [r[17]]]
+            _d = [r[17][0][2] - r[17][1][2] for r in _vr if r[17][1][0] >= 30 and r[17][0][2] is not None and r[17][1][2] is not None]
+            if _d:
+                md += ["", f"- 両方に30件以上の {len(_d)} 個で、幅の内 − 幅の外 の平均損益の差の中央値 {np.median(_d) * 100:+.2f}pt、"
+                           f"幅の内の方が高い割合 {np.mean(np.array(_d) > 0) * 100:.0f}%"]
+    except Exception as e:
+        md += ["", f"（ボラの幅の集計は失敗：{e}）"]
     try:
         _ct = dedup_trades(q, apply(q, conds))
         _ci = pd.to_datetime(_ct["date"]) >= QUICK_FROM
