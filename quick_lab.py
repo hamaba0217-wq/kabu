@@ -122,6 +122,27 @@ def oos_report(q, cs, d1):
             + (f"、未到達の現在損益の中央値 {nh.median() * 100:+.1f}%" if len(nh) else "") + "）")
 
 
+def risk_report(q, cs):
+    """担当1 2026-12-15（戦略レビューの研究の重点1・2・6）：勝率だけでなく、下位10%の損・局面の数・ボラ層別の成績を出す。
+    局面＝取引のある日を並べ、10営業日を超えて空いたら別の局面と数える。最大局面の割合が大きいほど少数の急落頼み"""
+    t = L.dedup_trades(q, L.apply(q, cs))
+    if t.empty:
+        return "取引なし"
+    days = pd.Index(sorted(q["date"].unique()))
+    ud = sorted(t["date"].unique())
+    pos = pd.Series(days.get_indexer(ud))
+    ep = (pos.diff().fillna(99) > 10).cumsum()
+    epn = t["date"].map(dict(zip(ud, ep))).value_counts()
+    v = q.loc[t.index, "vol20"].values
+    lay = []
+    for nm, m in (("ボラ≤2%", v <= 0.02), ("2〜4%", (v > 0.02) & (v <= 0.04)), ("4%超", v > 0.04)):
+        s = t[m]
+        lay.append(f"{nm} n={len(s)} 勝率{L.pct(s['win'].mean()) if len(s) else '-'} 損益{L.pct(s['pnl'].mean(), 2) if len(s) else '-'}")
+    return (f"下位10%の損 {L.pct(t['pnl'].quantile(0.1), 1)}・信号日 {len(ud)}日・局面 {len(epn)}個"
+            f"（最大の局面に取引の{epn.max() / len(t) * 100:.0f}%）・取引の多い上位5日に{t['date'].value_counts().head(5).sum() / len(t) * 100:.0f}%"
+            f"・取引のある月 {t['date'].dt.to_period('M').nunique()}か月 ／ " + "・".join(lay))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
@@ -147,6 +168,7 @@ def main():
             print(" かつ ".join(L.fmt_cond(*c) for c in cs))
             print(f"  n={r['n']} 勝率 {L.pct(r.get('win'))} 平均損益 {L.pct(r.get('pnl'), 2)} "
                   f"各期間 {[(s['n'], L.pct(s['win']), L.pct(s['pnl'], 2)) for s in r.get('splits', [])]}")
+            print("  " + risk_report(q, cs))
             if a.oos:
                 print("  " + oos_report(q, cs, d1))
         return
