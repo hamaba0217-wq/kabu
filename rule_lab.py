@@ -3124,7 +3124,7 @@ TOP_CSS = """<style>
 .mk-bar i{position:absolute;top:0;bottom:0;border-radius:5px}
 .mk-row .r{text-align:right}
 .mk-note{font-size:.8rem;color:var(--muted);margin-top:8px}
-.mk-wide{grid-column:1/-1}.mk-sum h4{margin:14px 0 4px;font-size:.95rem}.mk-sum ul{margin:0;padding-left:1.2em}.mk-sum li{margin:5px 0;line-height:1.7;font-size:.92rem}.mk-src{font-size:.78rem;white-space:nowrap}.mk-mid{position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:var(--border)}.mk-sub{color:var(--muted);font-size:.78rem}
+.mk-wide{grid-column:1/-1}.mk-sc{margin:4px 0 2px;padding-left:1.1em}.mk-sc li{font-size:.86rem;margin:3px 0}.mk-view{background:var(--surface-2);border-radius:8px;padding:8px 10px;margin:8px 0;font-size:.9rem;line-height:1.7}.mk-sum h4{margin:14px 0 4px;font-size:.95rem}.mk-sum ul{margin:0;padding-left:1.2em}.mk-sum li{margin:5px 0;line-height:1.7;font-size:.92rem}.mk-src{font-size:.78rem;white-space:nowrap}.mk-mid{position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:var(--border)}.mk-sub{color:var(--muted);font-size:.78rem}
 details.more{margin:10px 0 0} details.more>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:700;color:var(--primary)}
 @media (prefers-reduced-motion:no-preference){.pk-card{transition:border-color .2s}.pk-card:hover{border-color:var(--lab)}}
 </style>"""
@@ -3217,6 +3217,7 @@ def _mk_metrics(q, last_date):
     try:
         tt = q[q["date"] == last_date].dropna(subset=["ret20", "tv20"])
         tt = tt[tt["sector"] != "不明"]
+        tt = tt.assign(sector=tt["sector"].astype(str).str.replace("･", "・"))   # 業種名に半角の中黒が混ざる（電気･ガス業など）
         mx["sec"] = tt.groupby("sector").apply(lambda x: np.average(x["ret20"], weights=x["tv20"]), include_groups=False).sort_values()
     except Exception as e:
         print("業種の流れの計算に失敗:", e)
@@ -3231,6 +3232,10 @@ def _mk_metrics(q, last_date):
             mx["inv"] = w
     except Exception as e:
         print("投資家の売買の読み込みに失敗:", e)
+    try:
+        mx["sens"] = _event_sens(q)
+    except Exception as e:
+        print("金利・円と業種の関係の計算に失敗:", e)
     for k, nm, codes in _ASSETS:
         try:
             e = _etf(q, codes)
@@ -3391,7 +3396,127 @@ def _market_note(last_date):
     items = "".join(f"<li>{escape(i['text'])}{src(i)}</li>" for i in n.get("items", []))
     watch = "".join(f"<li>{escape(x)}</li>" for x in n.get("watch", []))
     return (f"<h4>ニュースの背景（{escape(str(n['date']))}・研究担当がニュースを調べてまとめたもの）</h4><ul>{items}</ul>"
-            + (f"<h4>予定されている出来事</h4><ul>{watch}</ul>" if watch else ""))
+            + (f"<h4>予定されている出来事</h4><ul>{watch}</ul>" if watch and not n.get("events") else ""))
+
+
+_SENS_SEC = ("銀行業", "保険業", "証券・商品先物取引業", "不動産業", "電気・ガス業", "輸送用機器", "電気機器", "精密機器", "情報・通信業", "医薬品", "小売業")
+
+
+def _event_sens(q):
+    """長期金利・円が動いた週に、業種がどう動いたか（過去データの平均）。今後のイベントで金利・為替が動いたときの目安"""
+    import macro
+    m = macro.load()
+    d = q.dropna(subset=["ret1", "tv20"])
+    d = d.assign(sector=d["sector"].astype(str).str.replace("･", "・"))
+    d = d[(d["tv20"] >= 5e8) & d["ret1"].between(-0.5, 0.5)]
+    d = d.assign(_w=d["tv20"], _x=d["ret1"] * d["tv20"])
+    allr = d.groupby("date")[["_x", "_w"]].sum()
+    allr = (allr["_x"] / allr["_w"]).rename("市場全体")
+    g = d[d["sector"].isin(_SENS_SEC)].groupby(["date", "sector"])[["_x", "_w"]].sum()
+    sec = (g["_x"] / g["_w"]).unstack()
+    daily = pd.concat([allr, sec], axis=1).sort_index()
+    wk = np.log1p(daily).resample("W-FRI").sum(min_count=3)
+    wk = np.expm1(wk)
+    out = {}
+    for k, thr, kind in (("jgb10y", 0.05, "lvl"), ("usdjpy", 0.01, "pct")):
+        if m is None or k not in m.columns:
+            continue
+        s = m[k].dropna()
+        s = s.resample("W-FRI").last()
+        ch = (s.diff() if kind == "lvl" else s.pct_change())
+        if k == "usdjpy":   # 米国の値は現地日付。東京の週とずれる分は小さいので同じ週として扱う
+            pass
+        j = wk.join(ch.rename("_c"), how="inner").dropna(subset=["_c"])
+        up, dn = j[j["_c"] >= thr], j[j["_c"] <= -thr]
+        out[k] = {"up": up.drop(columns="_c").mean(), "dn": dn.drop(columns="_c").mean(),
+                  "nu": len(up), "nd": len(dn), "since": j.index.min()}
+    return out
+
+
+def _sens_table(sv):
+    """金利・円が動いた週の業種の動き（市場全体との差）の表"""
+    from html import escape
+    r, f = sv.get("jgb10y"), sv.get("usdjpy")
+    if not r and not f:
+        return ""
+    cols = [(x, k) for x, k in ((r, "up"), (r, "dn"), (f, "up"), (f, "dn")) if x]
+    hd = [h for x, h in ((r, "金利↑"), (r, "金利↓"), (f, "円安"), (f, "円高")) if x]
+    def cell(v):
+        if v is None or not np.isfinite(v):
+            return "<span class='r mk-sub'>-</span>"
+        return f"<span class='r {('up' if v > 0 else 'dn')}'>{v * 100:+.1f}</span>"
+    gt = "grid-template-columns:7.2em" + " 1fr" * len(hd)
+    rows = [f"<div class='mk-row mk-sub' style='{gt}'><span></span>" + "".join(f"<span class='r'>{h}</span>" for h in hd) + "</div>"]
+    names = ["市場全体"] + [s for s in _SENS_SEC if any(s in x["up"].index for x, _ in cols)]
+    for nm in names:
+        vals = []
+        for x, k in cols:
+            v = x[k].get(nm, np.nan)
+            vals.append(v if nm == "市場全体" else v - x[k].get("市場全体", np.nan))
+        rows.append(f"<div class='mk-row' style='{gt}'><span>{escape(nm if nm == '市場全体' else nm.replace('、商品先物取引業', ''))}</span>" + "".join(cell(v) for v in vals) + "</div>")
+    n = []
+    if r:
+        n.append(f"長期金利が1週間で0.05%以上上がった週 {r['nu']}回・下がった週 {r['nd']}回")
+    if f:
+        n.append(f"ドル円が1%以上円安になった週 {f['nu']}回・円高になった週 {f['nd']}回")
+    since = min(x["since"] for x in (r, f) if x)
+    return ("".join(rows) + f"<div class='mk-note'>単位は%。市場全体はその週の平均の騰落率、各業種は市場全体との差（＋なら市場より強い）。"
+            f"{pd.Timestamp(since).date()}以降の、{'・'.join(n)}の平均。売買代金5億円以上の銘柄。</div>")
+
+
+def _sens_line(sv, k, side):
+    """その動きが起きた週に強かった・弱かった業種（市場全体との差）"""
+    x = sv.get(k)
+    if not x or not (x["nu"] if side == "up" else x["nd"]):
+        return ""
+    s = x[side]
+    base = s.get("市場全体", np.nan)
+    ex = (s.drop("市場全体", errors="ignore") - base).dropna().sort_values()
+    if not len(ex):
+        return ""
+    nm = lambda i: i.replace("・商品先物取引業", "")
+    cnt = x["nu"] if side == "up" else x["nd"]
+    best = "・".join(f"{nm(i)}（{v * 100:+.1f}%）" for i, v in ex[ex > 0].tail(2)[::-1].items())
+    worst = "・".join(f"{nm(i)}（{v * 100:+.1f}%）" for i, v in ex[ex < 0].head(2).items())
+    return (f"<span class='mk-sub'>〔過去データ：同じような週（{cnt}回）の平均は市場全体{base * 100:+.1f}%"
+            + (f"、市場より強かったのは{best}" if best else "") + (f"、弱かったのは{worst}" if worst else "")
+            + ("。回数が少ないので目安程度" if cnt < 15 else "") + "〕</span>")
+
+
+def _outlook_html(mx, last_date):
+    """今後1週間の予定と予想：研究担当が調べた予定（rules/market_note.json の events）＋過去データでの動きの目安"""
+    from html import escape
+    n = _read_part(MARKET_NOTE) or {}
+    try:
+        fresh = (pd.Timestamp(last_date) - pd.Timestamp(n.get("date"))).days <= 7
+    except Exception:
+        fresh = False
+    sv = mx.get("sens") or {}
+    ev = []
+    if fresh:
+        for e in n.get("events", []):
+            try:
+                if pd.Timestamp(e["date"]) < pd.Timestamp(last_date) or pd.Timestamp(e["date"]) > pd.Timestamp(last_date) + pd.Timedelta(days=9):
+                    continue
+            except Exception:
+                continue
+            src = "".join(f" <a class='mk-src' href='{escape(u, quote=True)}' target='_blank' rel='noopener'>{escape(t)}</a>"
+                          for t, u in e.get("src", []) if str(u).startswith("https://"))
+            sc = []
+            for s_ in e.get("scenarios", []):
+                k, side = s_.get("data", ["", ""])
+                sc.append(f"<li><b>{escape(s_.get('if', ''))}</b>：{escape(s_.get('then', ''))}{_sens_line(sv, k, side) if k else ''}</li>")
+            wd = "月火水木金土日"[pd.Timestamp(e["date"]).weekday()]
+            ev.append(f"<li><b>{pd.Timestamp(e['date']):%m/%d}（{wd}）{escape(e.get('time', ''))} {escape(e['name'])}</b>"
+                      f"<div>{escape(e.get('expect', ''))}{src}</div>" + (f"<ul class='mk-sc'>{''.join(sc)}</ul>" if sc else "") + "</li>")
+    out = ""
+    if ev:
+        out += (f"<h4>今後1週間の予定と予想</h4><ul>{''.join(ev)}</ul>"
+                + (f"<div class='mk-view'><b>1週間の見立て</b>：{escape(n['view'])}</div>" if n.get("view") else ""))
+    tb = _sens_table(sv) if sv else ""
+    if tb:
+        out += ("<details class='more'><summary>金利・円が動いた週に、業種はどう動いたか（過去データ）</summary>" + tb + "</details>")
+    return out
 
 
 def market_html(q, last_date):
@@ -3404,7 +3529,7 @@ def market_html(q, last_date):
         cards.append("<div class='mk-card mk-wide mk-sum'><h3>いまの市場の読み方（まとめ）</h3>"
                      "<div class='mk-note' style='margin:0'>下のカードの数字を合わせて読むと、いまの市場はこうなっています（データから自動で作成）。</div>"
                      f"<h4>いま起きていること</h4><ul>{''.join(f'<li>{x}</li>' for x in now)}</ul>"
-                     + _market_note(last_date) +
+                     + _market_note(last_date) + _outlook_html(mx, last_date) +
                      f"<h4>研究のルールにとっての意味</h4><ul>{''.join(f'<li>{x}</li>' for x in mean)}</ul>"
                      + (f"<h4>これからの注目点</h4><ul>{''.join(f'<li>{x}</li>' for x in watch)}</ul>" if watch else "") +
                      "<div class='mk-note'>過去のデータから機械的にまとめたもので、先行きを約束するものではありません。投資助言ではありません。</div></div>")

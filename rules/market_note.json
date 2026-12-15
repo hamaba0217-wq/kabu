@@ -1,13 +1,171 @@
 {
- "説明": "トップページ『市場の状況』のニュースの背景。研究担当（担当3）が平日の朝にニュースを調べて更新する。date から7日を過ぎると表示されない。text は自分の言葉で短く要約（記事の文章を写さない）。src は [見出し, https のURL]。",
+ "説明": "トップページ『市場の状況』のニュースの背景。研究担当（担当3）が平日の朝にニュースを調べて更新する。date から7日を過ぎると表示されない。text は自分の言葉で短く要約（記事の文章を写さない）。src は [見出し, https のURL]。 events＝今後約1週間の予定（date, time, name, expect＝報道されている予想, scenarios＝[{if, then, data:[jgb10y|usdjpy, up|dn]}] data を付けると過去データでの業種の動きが自動で添えられる, src）。view＝1週間の見立て（条件つきで書き、断定・推奨はしない）。",
  "date": "2026-12-15",
  "items": [
-  {"text": "12月4日、米OpenAIの売上に関する報道をきっかけにAI・半導体株への期待がしぼみ、日経平均は1日で1,665円下げた。AI関連で上がってきた銘柄（電線・半導体・素材）ほど大きく売られた。",
-   "src": [["OANDA（12/4）", "https://www.oanda.jp/lab-education/market_news/20261204_nikkei_60000_drop/"]]},
-  {"text": "12月11日以降、米国でAIデータセンターへの資金の出し手が慎重になるとの不安と、米国の利上げ観測が重なり、東京やアジアの株が売られた。",
-   "src": [["Finimize", "https://finimize.com/content/nikkei-slips-as-ai-doubts-weigh-on-chip-stocks"], ["Bifu", "https://www.bifu.co/news/detail/us-ai-funding-fears-trigger-tokyo-sell-off"], ["Finscans（12/15）", "https://finscans.com/news/2026/12/15/asian-markets-slide-as-kospi-drops-375-on-ai-and-fed-rate"]]},
-  {"text": "日本の長期金利が下がり、銀行株が大きく売られている。今週は日銀の金融政策決定会合があり、利上げを予想する見方が多い。",
-   "src": [["日本経済新聞", "https://www.nikkei.com/article/DGXZQOFL150QZTV11C26A2000000/"], ["財経新聞（12/14）", "https://www.zaikei.co.jp/article/20261214/882244.html"], ["財経新聞（12/15）", "https://www.zaikei.co.jp/article/20261215/882359.html"]]}
+  {
+   "text": "12月4日、米OpenAIの売上に関する報道をきっかけにAI・半導体株への期待がしぼみ、日経平均は1日で1,665円下げた。AI関連で上がってきた銘柄（電線・半導体・素材）ほど大きく売られた。",
+   "src": [
+    [
+     "OANDA（12/4）",
+     "https://www.oanda.jp/lab-education/market_news/20261204_nikkei_60000_drop/"
+    ]
+   ]
+  },
+  {
+   "text": "12月11日以降、米国でAIデータセンターへの資金の出し手が慎重になるとの不安と、米国の利上げ観測が重なり、東京やアジアの株が売られた。",
+   "src": [
+    [
+     "Finimize",
+     "https://finimize.com/content/nikkei-slips-as-ai-doubts-weigh-on-chip-stocks"
+    ],
+    [
+     "Bifu",
+     "https://www.bifu.co/news/detail/us-ai-funding-fears-trigger-tokyo-sell-off"
+    ],
+    [
+     "Finscans（12/15）",
+     "https://finscans.com/news/2026/12/15/asian-markets-slide-as-kospi-drops-375-on-ai-and-fed-rate"
+    ]
+   ]
+  },
+  {
+   "text": "日本の長期金利が下がり、銀行株が大きく売られている。今週は日銀の金融政策決定会合があり、利上げを予想する見方が多い。",
+   "src": [
+    [
+     "日本経済新聞",
+     "https://www.nikkei.com/article/DGXZQOFL150QZTV11C26A2000000/"
+    ],
+    [
+     "財経新聞（12/14）",
+     "https://www.zaikei.co.jp/article/20261214/882244.html"
+    ],
+    [
+     "財経新聞（12/15）",
+     "https://www.zaikei.co.jp/article/20261215/882359.html"
+    ]
+   ]
+  }
  ],
- "watch": ["今週の日銀の金融政策決定会合（利上げの有無と、今後の利上げペースの説明）", "米国のAI関連企業の資金調達・決算のニュース（AI・半導体株の方向を左右）", "米国の利上げ観測（米10年金利とVIX）"]
+ "watch": [
+  "今週の日銀の金融政策決定会合（利上げの有無と、今後の利上げペースの説明）",
+  "米国のAI関連企業の資金調達・決算のニュース（AI・半導体株の方向を左右）",
+  "米国の利上げ観測（米10年金利とVIX）"
+ ],
+ "events": [
+  {
+   "date": "2026-12-16",
+   "time": "22:30",
+   "name": "米国 小売売上高（11月）",
+   "expect": "米国の消費の強さを見る指標。強ければ米国の利上げ観測が強まりやすく、弱ければ和らぎやすい。東京市場への影響は翌17日。",
+   "scenarios": [
+    {
+     "if": "予想より強い（米金利上昇・円安）",
+     "then": "輸出株に追い風になりやすい。",
+     "data": [
+      "usdjpy",
+      "up"
+     ]
+    },
+    {
+     "if": "予想より弱い（米金利低下・円高）",
+     "then": "輸出株に逆風になりやすい。",
+     "data": [
+      "usdjpy",
+      "dn"
+     ]
+    }
+   ],
+   "src": [
+    [
+     "みんかぶ（予定）",
+     "https://fx.minkabu.jp/news/387145"
+    ]
+   ]
+  },
+  {
+   "date": "2026-12-17",
+   "time": "21:00〜",
+   "name": "英中銀・ECB（欧州中央銀行）の金利発表",
+   "expect": "欧州の金利の方向。日本株への直接の影響は小さいが、為替（ユーロ円）を通じて輸出株に効くことがある。",
+   "scenarios": [],
+   "src": [
+    [
+     "みんかぶ（ユーロ円の見通し）",
+     "https://fx.minkabu.jp/news/387134"
+    ]
+   ]
+  },
+  {
+   "date": "2026-12-18",
+   "time": "8:30",
+   "name": "日本 全国消費者物価（11月）",
+   "expect": "物価が予想より高ければ、日銀が利上げを続けるとの見方が強まりやすい（同じ日の日銀会合の前の材料）。",
+   "scenarios": [],
+   "src": [
+    [
+     "みんかぶ（予定）",
+     "https://fx.minkabu.jp/news/387145"
+    ]
+   ]
+  },
+  {
+   "date": "2026-12-18",
+   "time": "昼ごろ（会見15:30ごろ）",
+   "name": "日銀 金融政策決定会合の結果・植田総裁の会見",
+   "expect": "政策金利を1.25%→1.5%程度に上げるとの報道・予想が大勢で、市場はほぼ織り込み済み。焦点は利上げそのものより、会見で示される今後の利上げのペースと、反対票の有無。",
+   "scenarios": [
+    {
+     "if": "利上げを続ける姿勢が強い（長期金利が上がる）",
+     "then": "銀行・保険に追い風、不動産や借入の多い企業に逆風。円高になれば輸出株に逆風。",
+     "data": [
+      "jgb10y",
+      "up"
+     ]
+    },
+    {
+     "if": "今後の利上げに慎重（長期金利が下がる）",
+     "then": "銀行は売られやすく、不動産には追い風。円安になりやすい。",
+     "data": [
+      "jgb10y",
+      "dn"
+     ]
+    },
+    {
+     "if": "会見をきっかけに円高が進む",
+     "then": "自動車・電機など輸出株が売られやすい。",
+     "data": [
+      "usdjpy",
+      "dn"
+     ]
+    }
+   ],
+   "src": [
+    [
+     "共同通信（神奈川新聞）",
+     "https://www.kanaloco.jp/news/social/article-1326519.html"
+    ],
+    [
+     "Bloomberg",
+     "https://www.bloomberg.com/jp/news/articles/2026-12-01/TPCO2BKK3NY800"
+    ],
+    [
+     "国際通貨研究所",
+     "https://www.iima.or.jp/docs/column/2026/ei2026.40.pdf"
+    ],
+    [
+     "OANDA（ドル円週間）",
+     "https://www.oanda.jp/lab-education/market_news/weekly-usdjpy-20261213/"
+    ]
+   ]
+  },
+  {
+   "date": "2026-12-24",
+   "time": "",
+   "name": "欧米のクリスマス休暇入り（25日は米国市場が休み）",
+   "expect": "海外投資家の売買が細り、値動きが小さくなりやすい。一方、売買が少ない分、ニュースひとつで振れることもある。",
+   "scenarios": [],
+   "src": []
+  }
+ ],
+ "view": "今週の山は18日の日銀会合。利上げ自体はほぼ織り込み済みなので、発表よりも総裁会見で示す今後のペースで、長期金利・円・銀行株が動きやすい。この1か月は長期金利が0.3%下がり、銀行株が大きく売られた（20日で-14%）。会見で利上げを続ける姿勢がはっきりすれば金利の戻りとともに銀行が持ち直す余地があり、慎重な内容なら銀行の売りが続きやすい。AI・半導体株は米国のAI関連の資金のニュース次第で、方向は読みにくい。いずれも可能性の整理で、どちらになるかは分からない。"
 }
