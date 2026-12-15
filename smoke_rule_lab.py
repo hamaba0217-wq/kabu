@@ -26,7 +26,7 @@ for c in codes:
     rows.append(pd.DataFrame(dict(code=c, date=dates, open=p, high=p * 1.03, low=p * 0.97, close=p,
                                   volume=1e6, turnover_value=p * 1e6, adj_factor=1.0, sector="テスト")))
 q = R.add_features(R._adjust(pd.concat(rows, ignore_index=True)))
-if "safe2" not in q.columns:   # 架空データには決算が無いので、研究②のリスク除外（決算から作る）は全部「問題なし」とする
+if "safe2" not in q.columns or not (q["safe2"] >= 1).any():   # 架空データには決算が無いので、研究②のリスク除外（決算から作る）は全部「問題なし」とする
     q["safe2"] = 1.0
 if R.SL:   # 研究②：損切り（買値−SL）より大きく負けるのは、始値がすでに損切りラインより下だった日だけ
     _v = q[q["win"].notna()]
