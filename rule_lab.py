@@ -4236,6 +4236,30 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
                           f"{pct(b['win'].mean() if len(b) else None)} | {pct(b['pnl'].mean() if len(b) else None, 2)} |")
     except Exception as e:
         md += ["", f"（決算発表からの日数別の集計に失敗: {e}）"]
+    # 担当2 2026-12-15：下げの理由別（決算で下げたか・決算は悪くないのに急落したか。手元8か月では後者が 20日-20%以下 n=57 平均-3.15%。情報用）
+    try:
+        if "since_disc" in q.columns and "disc_ret" in q.columns:
+            def _why(idx):
+                sd, dr = q.loc[idx, "since_disc"], q.loc[idx, "disc_ret"]
+                return [("決算で下げた（発表後20日以内・反応≤-10%）", ((sd <= 20) & (dr <= -0.10)).values),
+                        ("決算は悪くないのに急落（発表後20日以内・反応≥-3%）", ((sd <= 20) & (dr >= -0.03)).values),
+                        ("発表後20日以内のその他（反応-10%〜-3%・不明）", ((sd <= 20) & ~(dr <= -0.10) & ~(dr >= -0.03)).values),
+                        ("決算から21日以上（決算と無関係の下げ）", (sd > 20).values),
+                        ("決算日不明", sd.isna().values)]
+            _refs = [("採用ルール", t),
+                     ("20日騰落≤-20%", dedup_trades(q, apply(q, [("ret20", "<=", -0.20)]))),
+                     ("20日騰落≤-20%×20日ボラ≤4%", dedup_trades(q, apply(q, [("ret20", "<=", -0.20), ("vol20", "<=", 0.04)])))]
+            md += ["", "## 下げの理由別（決算で下げたか・決算は悪くないのに急落したか。情報用）", "",
+                   "| ルール | 下げの理由 | 取引数 | 勝率 | 平均損益 |", "|---|---|---|---|---|"]
+            for nm, tt in _refs:
+                if not len(tt):
+                    continue
+                for lab, m in _why(tt.index):
+                    a = tt[m]
+                    md.append(f"| {nm} | {lab} | {len(a)} | {pct(a['win'].mean() if len(a) else None)} | "
+                              f"{pct(a['pnl'].mean() if len(a) else None, 2)} |")
+    except Exception as e:
+        md += ["", f"（下げの理由別の集計に失敗: {e}）"]
     # 担当2 152周目：配当の権利日（3月・9月末）まで30日以内かどうか別（手元8か月の3期目は9月の権利前の取引に偏っていたため。情報用）
     try:
         if "div_days" in q.columns:
