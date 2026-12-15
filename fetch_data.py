@@ -88,6 +88,17 @@ def main():
             grow("margin", jq.raw_margin, jq._normalize_margin, ["code", "date"])
         except (Exception, SystemExit) as e:
             print("margin error", e)
+        # 2026-12-15 戦略レビュー（利用者「投資家の流れ・資金の動きも」）：投資部門別売買状況（JPX・週次。海外投資家・個人・信託銀行など）。
+        # 小さいので毎回、契約で取れる範囲（直近約10年）をまとめて取り直す。失敗しても止めない
+        try:
+            import datetime as _dt
+            _f = (_dt.date.today() - _dt.timedelta(days=3600)).strftime("%Y%m%d")
+            inv = jq.cli.get_eq_investor_types(from_yyyymmdd=_f, to_yyyymmdd=_dt.date.today().strftime("%Y%m%d"))
+            if inv is not None and len(inv):
+                cache.save("investor", inv)
+                print(f"investor {len(inv)}行 公表日 〜{inv['PubDate'].max()}")
+        except (Exception, SystemExit) as e:
+            print("investor error", e)
     try:
         if cache.load("listed") is None or ok_q:
             jq.listed(use_cache=True)

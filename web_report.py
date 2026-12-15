@@ -516,7 +516,7 @@ def _rule_signals_block():
 
 
 def _build_index(df, target_date, quotes=None):
-    body = [f'<h1>今日の株式運用候補 ＆ 指値プラン</h1>',
+    body = [f'<h1>今日のおすすめ株と市場の状況</h1>',
             f'<div class="date-badge">基準日: {_esc(target_date)}</div>',
             _rule_signals_block(),
             '<h2>💡 検証方法・アプローチ別の特徴とおすすめ</h2>',
@@ -591,7 +591,7 @@ def _build_index(df, target_date, quotes=None):
                     '（株価データ未取得、または売買代金5億円以上の銘柄が抽出できませんでした）。'
                     '翌営業日の自動実行で更新されます。</p></div>')
 
-    return _page("今日の株式運用候補 ＆ 指値プラン", "index", "\n".join(body))
+    return _page("今日のおすすめ株と市場の状況", "index", "\n".join(body))
 
 
 # ---- 推奨のその後ページ（results.html）--------------------------------

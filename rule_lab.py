@@ -67,6 +67,15 @@ LAB = "研究②（短期）" if PROFILE == "short" else "研究①（1か月）
 TPT = f"+{TP * 100:g}%"                                  # 画面の表記 "+10%" / "+5%"
 PERIOD = "1週間" if PROFILE == "short" else "1か月"
 
+# 2026-12-15 戦略レビュー（利用者「最近負けばっか」）。推奨の選び方だけを直す（勝ちの定義・採用基準 passes() は変えない）。
+# 手元8か月の実データ：20日ボラが高いほど「勝率」は上がるが平均損益は下がり、負けたときの損が大きい
+#  （研究①の押し目：ボラ2%以下 勝率29%・平均+1.7%・下位10% -7.7% ／ 5%超 勝率54%・平均-1.4%・下位10% -22.6%。
+#    研究②：ボラ4%超 勝率42%・平均-1.2%）。勝率だけで並べると値動きの荒い銘柄に偏るため、平均損益の高い順に並べ、荒すぎる銘柄を外す。
+PICK_PNL_MIN = 0.01 if PROFILE == "short" else 0.02   # 推奨に使うルールの過去の平均損益の下限
+PICK_VOL_MAX = 0.04                                    # 20日ボラ（日々の値動きの大きさ）がこれを超える銘柄は推奨しない
+PICK_VOL_MIN = 0.008                                   # 値動きがほぼない銘柄（買収提案などで株価が固定）は推奨しない
+LIVE_CSV = os.path.join(RDIR, "live_picks.csv")        # 実際に推奨した銘柄の記録（実戦成績の計算・保有期間中の重複推奨よけ）
+
 # --------------------------------------------------------------------------
 # データ
 # --------------------------------------------------------------------------
@@ -993,6 +1002,45 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
     # 仮説(2026-11-21 19回目)：市場全体の投げ売り度＝20日騰落が-20%以下の銘柄の割合（t 終値で確定）
     q["frac_crash"] = (q["ret20"] <= -0.2).astype(float).where(q["ret20"].notna()).groupby(q["date"]).transform("mean")
     return _sort_cd(q)
+
+
+INV_COLS = (("frgn", "FrgnBal", "海外投資家"), ("ind", "IndBal", "個人"), ("trst", "TrstBnkBal", "信託銀行(年金など)"),
+            ("busco", "BusCoBal", "事業法人(自社株買いなど)"))
+
+
+def investor_weekly():
+    """投資部門別売買状況（週次）をプライム（2022/4より前は東証1部）の1本にし、買い越し額÷売買代金合計を返す。無ければ None"""
+    try:
+        import cache
+        inv = cache.load("investor")
+    except Exception:
+        inv = None
+    if inv is None or len(inv) == 0:
+        return None
+    inv = inv.copy()
+    inv["EnDate"] = pd.to_datetime(inv["EnDate"]); inv["PubDate"] = pd.to_datetime(inv["PubDate"])
+    pr = inv[inv["Section"] == "TSEPrime"]
+    old = inv[(inv["Section"] == "TSE1st") & (inv["EnDate"] < (pr["EnDate"].min() if len(pr) else pd.Timestamp("2100-01-01")))]
+    w = pd.concat([old, pr]).drop_duplicates("EnDate", keep="last").sort_values("EnDate").reset_index(drop=True)
+    tot = w["TotTot"].astype(float)
+    out = pd.DataFrame({"EnDate": w["EnDate"], "PubDate": w["PubDate"]})
+    for k, col, _ in INV_COLS:
+        b = w[col].astype(float)
+        out[f"{k}_net1"] = b / tot
+        out[f"{k}_net4"] = b.rolling(4).sum() / tot.rolling(4).sum()
+    return out
+
+
+def investor_features(dates: pd.Series) -> dict:
+    """各判定日 t に、公表日が t より前の最新の週の値を割り当てる（公表は引け後のことがあるので当日は使わない）"""
+    cols = ["frgn_net1", "frgn_net4", "ind_net4", "trst_net4", "busco_net4"]
+    w = investor_weekly()
+    if w is None:
+        return {c: np.nan for c in cols}
+    days = pd.DataFrame({"date": np.sort(dates.unique())})
+    w = w.assign(avail=w["PubDate"] + pd.Timedelta(days=1)).sort_values("avail")
+    m = pd.merge_asof(days, w[["avail"] + cols], left_on="date", right_on="avail", direction="backward")
+    return {c: dates.map(dict(zip(m["date"], m[c].astype("float32")))).astype("float32") for c in cols}
 
 
 def add_features(q: pd.DataFrame) -> pd.DataFrame:
@@ -2064,6 +2112,10 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
         q["mg_rel_sec"] = q["mg_long_chg4"] - q["sec_mg_chg4"]                         # 業種に対する買い残の増え方
     else:
         q["mkt_mg_chg4"] = q["sec_mg_chg4"] = q["mg_rel_sec"] = np.nan
+    # 2026-12-15 戦略レビュー（利用者「投資家の流れ・資金の動きも見て」）：投資部門別売買状況（JPX 週次）。
+    # プライム（2022/4より前は東証1部）の各部門の差し引き買い越し額 ÷ 売買代金合計。公表日の翌日から使う（先読みしない）
+    for _c, _v in investor_features(q["date"]).items():
+        q[_c] = _v
     # 仮説(2026-12-03 担当1 161周目)：回転率の効き（5年分で +4〜5pt）が業種の性質か銘柄の性質かを分ける。
     # 業種の回転率の中央値・業種に対する倍率、急落前(t-80〜t-21)からの回転率の膨らみ。t 終値で確定
     if "turn20" in q.columns and "sector" in q.columns:
@@ -2442,6 +2494,12 @@ GRID = {
     "mg_short_chg4": [(">=", 0.5), ("<=", 0)],
     "mg_long_d": [("<=", 2), (">=", 5)],
     "mkt_mg_chg4": [(">=", 0.05), ("<=", 0)],
+    # 2026-12-15 戦略レビュー：投資部門別売買状況（買い越し額÷売買代金合計。閾値は2022/4〜の分布の10・25・75・90%付近）
+    "frgn_net1": [("<=", -0.005), (">=", 0.007)],
+    "frgn_net4": [("<=", -0.004), ("<=", 0), (">=", 0.005)],
+    "ind_net4": [(">=", 0.001), ("<=", -0.003)],
+    "trst_net4": [(">=", 0.0005), ("<=", -0.004)],
+    "busco_net4": [(">=", 0.004), ("<=", 0.002)],
     "mg_short_d": [(">=", 1), (">=", 3), ("<=", 0.2)],
     "mg_long_chg12": [(">=", 0.5), (">=", 0.2), ("<=", -0.1)],
     "sec_mg_chg4": [(">=", 0.1), ("<=", 0)],
@@ -2744,7 +2802,7 @@ LABEL = {
     "rate_sp": "日米10年金利差の水準(%pt・前日)", "sec_crash_days": "業種の急落状態(急落割合≥15%)の連続日数", "sec_rank5": "業種内の5日騰落の順位(0=最も下げた)",
     "bps_chg": "BPSの前回決算からの変化", "mkt_lo60_chg5": "市場全体の60日安値割合の5日変化", "sec_op_yoy": "業種内の営業利益の前年同期比(中央値)",
     "sec5_rank": "業種の5日騰落の業種間の順位(0=最も下げた)", "dd20": "20日高値(終値)からの下落率",
-    "mfg_sp20": "製造業-非製造業の20日騰落の差(中央値)", "mom_sp5": "モメンタムの崩れ(60日騰落の上位3割-下位3割の直近5日騰落の差)", "xsec_disp20": "業種の20日騰落の業種間のばらつき(標準偏差)", "mkt_us_corr20": "日本市場全体と前夜の米国株の20日相関", "mkt_us_corr_chg": "日本市場と米国株の20日相関−60日相関", "disc_share": "20日の下げのうち決算発表後の反応の割合(発表なし=0)", "stop_lo5": "直近5日のストップ安(制限値幅いっぱいで安値引け)の日数", "stop_hi20": "直近20日のストップ高の日数", "mkt_stop_lo": "当日ストップ安の銘柄の割合(市場全体)", "xsec_disp_chg5": "業種間のばらつきの5日変化", "xsec_disp_rel60": "業種間のばらつきの60日平均に対する倍率", "xsec_disp_pk10": "業種間のばらつきの直近10日の最大に対する位置(1=今日が山)", "xsec_disp_d4": "直近10日で業種間のばらつき≥4%の日数", "crash_sec_n": "同業種急落≥15%の業種の数(33業種中)", "crash_sec_chg5": "同業種急落≥15%の業種の数の5日変化", "mkt_rate_corr60": "市場全体と日本10年金利の変化の60日相関", "mkt_rate_corr_chg": "市場全体と金利の20日相関−60日相関", "mkt_fx_corr60": "市場全体とドル円の60日相関", "mkt_fx_corr_chg": "市場全体とドル円の20日相関−60日相関", "mg_ratio": "信用倍率(信用買い残/売り残・前週末)", "mg_long_chg4": "信用買い残の4週変化率", "mg_short_chg4": "信用売り残の4週変化率", "mg_long_d": "信用買い残が20日平均出来高の何日分か", "mkt_mg_chg4": "市場全体の信用買い残の4週変化(売買代金5億円以上の銘柄の中央値)", "nk_beta": "日経225寄りの度合い(TOPIXを除いた日経225−TOPIXの差への60日感応度)", "nt_dn5": "日経225−TOPIX(ETF)の5日累計の騰落差", "nk_beta120": "日経225寄りの度合い(120日)","sec20_rank": "業種の20日騰落の業種間の順位(0=最も下げた)", "sec_rank_chg20": "業種の20日騰落の順位の20日変化(マイナス=上位から下位へ)", "sec_rank_pmax": "業種の20〜80日前の順位の最大(1=少し前まで最上位)",
+    "mfg_sp20": "製造業-非製造業の20日騰落の差(中央値)", "mom_sp5": "モメンタムの崩れ(60日騰落の上位3割-下位3割の直近5日騰落の差)", "xsec_disp20": "業種の20日騰落の業種間のばらつき(標準偏差)", "mkt_us_corr20": "日本市場全体と前夜の米国株の20日相関", "mkt_us_corr_chg": "日本市場と米国株の20日相関−60日相関", "disc_share": "20日の下げのうち決算発表後の反応の割合(発表なし=0)", "stop_lo5": "直近5日のストップ安(制限値幅いっぱいで安値引け)の日数", "stop_hi20": "直近20日のストップ高の日数", "mkt_stop_lo": "当日ストップ安の銘柄の割合(市場全体)", "xsec_disp_chg5": "業種間のばらつきの5日変化", "xsec_disp_rel60": "業種間のばらつきの60日平均に対する倍率", "xsec_disp_pk10": "業種間のばらつきの直近10日の最大に対する位置(1=今日が山)", "xsec_disp_d4": "直近10日で業種間のばらつき≥4%の日数", "crash_sec_n": "同業種急落≥15%の業種の数(33業種中)", "crash_sec_chg5": "同業種急落≥15%の業種の数の5日変化", "mkt_rate_corr60": "市場全体と日本10年金利の変化の60日相関", "mkt_rate_corr_chg": "市場全体と金利の20日相関−60日相関", "mkt_fx_corr60": "市場全体とドル円の60日相関", "mkt_fx_corr_chg": "市場全体とドル円の20日相関−60日相関", "mg_ratio": "信用倍率(信用買い残/売り残・前週末)", "mg_long_chg4": "信用買い残の4週変化率", "mg_short_chg4": "信用売り残の4週変化率", "mg_long_d": "信用買い残が20日平均出来高の何日分か", "mkt_mg_chg4": "市場全体の信用買い残の4週変化(売買代金5億円以上の銘柄の中央値)", "frgn_net1": "海外投資家の買い越し(直近1週・売買代金比)", "frgn_net4": "海外投資家の買い越し(4週・売買代金比)", "ind_net4": "個人の買い越し(4週・売買代金比)", "trst_net4": "信託銀行(年金など)の買い越し(4週・売買代金比)", "busco_net4": "事業法人(自社株買いなど)の買い越し(4週・売買代金比)", "nk_beta": "日経225寄りの度合い(TOPIXを除いた日経225−TOPIXの差への60日感応度)", "nt_dn5": "日経225−TOPIX(ETF)の5日累計の騰落差", "nk_beta120": "日経225寄りの度合い(120日)","sec20_rank": "業種の20日騰落の業種間の順位(0=最も下げた)", "sec_rank_chg20": "業種の20日騰落の順位の20日変化(マイナス=上位から下位へ)", "sec_rank_pmax": "業種の20〜80日前の順位の最大(1=少し前まで最上位)",
     "sec_vol_exp": "業種内のボラ拡大(5日/60日)の中央値",
     "engulf": "陽の包み足(前日陰線を当日陽線が包む)", "ll_streak": "安値の連続切り下げ日数", "rnd_up": "直下の価格の節目(100円・1000円など)からの距離",
     "sec_lead5": "業種内の大型株(時価総額上位3割)の5日騰落-業種全体(中央値)", "prior_crash": "2度目の急落(t-60〜t-21に20日騰落-15%以下の日あり=1)",
@@ -2939,7 +2997,7 @@ def _code4(c):
     return c[:4] if len(c) == 5 and c.endswith("0") else c
 
 
-def overseas_panel():
+def overseas_panel(compact=False):
     """海外市場（FRED・財務省。PCで取った保存版 macro_snapshot.csv でも補う）の直近の値と前日比。情報として出すだけ"""
     from html import escape
     try:
@@ -2969,13 +3027,18 @@ def overseas_panel():
             ch = v - p
             chs = f"{ch:+.1f}"
         cls = "up" if ch > 0 else ("dn" if ch < 0 else "")
-        cells.append(f"<td>{escape(name)}</td><td>{v:,.2f}</td><td class='{cls}'>{chs}</td><td>{pd.Timestamp(d).date()}</td>")
+        cells.append((f"<div class='mk-row' style='grid-template-columns:1fr auto 4.6em'><span>{escape(name)}"
+                       f"<span class='mk-note' style='margin:0'> {pd.Timestamp(d).strftime('%m/%d')}</span></span>"
+                       f"<span>{v:,.2f}</span><span class='r {cls}'>{chs}</span></div>") if compact else
+                     f"<td>{escape(name)}</td><td>{v:,.2f}</td><td class='{cls}'>{chs}</td><td>{pd.Timestamp(d).date()}</td>")
         if col in ("sp500", "nasdaq") and ch <= -0.02:
             warn.append(f"{name}が前日比{chs}と大きく下げています")
         if col == "vix" and (v >= 25 or ch >= 3):
             warn.append(f"VIXが{v:.1f}（前日比{chs}）と高く、海外の不安が強い状態です")
         if col == "usdjpy" and abs(ch) >= 0.01:
             warn.append(f"ドル円が前日比{chs}と大きく動いています")
+    if compact:
+        return "".join(cells), warn
     html = ("<div class='tablewrap'><table><thead><tr><th>海外市場</th><th>直近の値</th><th>前日比</th><th>日付(現地)</th></tr></thead>"
             f"<tbody>{''.join('<tr>'+c+'</tr>' for c in cells)}</tbody></table></div>")
     return html, warn
@@ -2991,8 +3054,233 @@ def _chart(q, code, close):
         return f"<div class='chart-none'>チャートを作れませんでした（{e}）</div>"
 
 
-def top_signals_html(state, q, last_date):
-    """採用ルールに直近データ日で当てはまる銘柄の欄（トップページ用）。情報として出すだけ"""
+PICKS_START, PICKS_END = (("<!--SHORT_PICKS_START-->", "<!--SHORT_PICKS_END-->") if PROFILE == "short"
+                          else ("<!--RULE_PICKS_START-->", "<!--RULE_PICKS_END-->"))
+MARKET_START, MARKET_END = "<!--MARKET_START-->", "<!--MARKET_END-->"
+LAB_COLOR = "#7C3AED" if PROFILE == "short" else "#2563EB"   # 白文字とのコントラスト 5:1 以上
+GOAL = (f"{HOLD}営業日（約{PERIOD}）以内に{TPT}を狙う・-{SL * 100:g}%で損切り" if SL
+        else f"{HOLD}営業日（約{PERIOD}）以内に{TPT}を狙う・届かなければ{HOLD}営業日目に売る")
+
+# 2026-12-15 利用者「今日の候補の見せ方を UI/UX Pro Max の観点で刷新。まず今日のおすすめ＋チャートを1つずつセットで、そのあと市場の状況」
+TOP_CSS = """<style>
+.pk-sec{margin:14px 0 26px}
+.pk-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:6px 0 10px}
+.pk-lab{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;font-weight:800;font-size:.9rem;color:#fff;background:var(--lab)}
+.pk-goal{color:var(--muted);font-size:.9rem}
+.pk-live{background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:8px 12px;font-size:.88rem;margin:0 0 12px;font-variant-numeric:tabular-nums}
+.pk-live b.neg{color:var(--neg)} .pk-live b.pos{color:var(--pos)}
+.pk-grid{display:grid;gap:14px;grid-template-columns:1fr}
+@media (min-width:980px){.pk-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.pk-card{background:var(--surface);border:1px solid var(--border);border-top:4px solid var(--lab);border-radius:var(--radius);box-shadow:var(--shadow);padding:14px 14px 12px;min-width:0}
+.pk-top{display:flex;gap:10px;align-items:flex-start}
+.pk-rank{flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:var(--lab);color:#fff;font-size:.95rem}
+.pk-name{font-size:1.12rem;font-weight:800;line-height:1.3;word-break:break-word}
+.pk-meta{color:var(--muted);font-size:.84rem}
+.pk-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0 10px}
+.pk-kpi{background:var(--surface-2);border-radius:10px;padding:7px 9px;min-width:0}
+.pk-kpi .l{display:block;font-size:.72rem;color:var(--muted);line-height:1.3}
+.pk-kpi .v{display:block;font-size:1.02rem;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pk-kpi.tp .v{color:var(--pos)} .pk-kpi.sl .v{color:var(--neg)} .pk-kpi.hl{background:var(--primary-soft)}
+.pk-chart{border-radius:10px;overflow:hidden;background:var(--chart-bg)}
+.pk-chart svg{width:100%;height:auto;display:block}
+.pk-why{margin-top:10px;font-size:.88rem;line-height:1.6}
+.pk-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.pk-chip{background:var(--surface-2);border:1px solid var(--border);border-radius:999px;padding:2px 10px;font-size:.78rem;color:var(--text)}
+.pk-risk{margin-top:8px;font-size:.8rem;color:var(--muted)}
+.pk-empty{background:var(--surface);border:1px dashed var(--border);border-radius:var(--radius);padding:16px;color:var(--text)}
+.mk-grid{display:grid;gap:14px;grid-template-columns:1fr}
+@media (min-width:900px){.mk-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.mk-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px;box-shadow:var(--shadow);min-width:0}
+.mk-card h3{margin:0 0 8px;font-size:1rem}
+.mk-big{font-size:1.6rem;font-weight:800;font-variant-numeric:tabular-nums}
+.mk-tag{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.8rem;font-weight:700;margin-left:6px;vertical-align:middle}
+.mk-tag.bad{background:var(--neg-soft);color:var(--neg)} .mk-tag.mid{background:var(--warn-soft);color:var(--warn)} .mk-tag.good{background:var(--pos-soft);color:var(--pos)}
+.mk-row{display:grid;grid-template-columns:7.5em 1fr 4.2em;gap:8px;align-items:center;font-size:.86rem;margin:3px 0;font-variant-numeric:tabular-nums}
+.mk-bar{height:10px;border-radius:5px;background:var(--surface-2);position:relative;overflow:hidden}
+.mk-bar i{position:absolute;top:0;bottom:0;border-radius:5px}
+.mk-row .r{text-align:right}
+.mk-note{font-size:.8rem;color:var(--muted);margin-top:8px}
+details.more{margin:10px 0 0} details.more>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:700;color:var(--primary)}
+@media (prefers-reduced-motion:no-preference){.pk-card{transition:border-color .2s}.pk-card:hover{border-color:var(--lab)}}
+</style>"""
+
+
+def _live_line(live):
+    """実戦成績の1行（サイト・メール共通の文）"""
+    if not live or not live.get("rows"):
+        return ""
+    s = f"実戦の成績（{live['since']}〜の推奨）："
+    if live.get("closed"):
+        s += f"結果が出た {live['closed']}件のうち勝ち {live['wins']}件（{pct(live['win'])}）・1回あたり平均 {live['pnl'] * 100:+.1f}%"
+    else:
+        s += "まだ結果の出た推奨はありません"
+    if live.get("open"):
+        s += f"／保有期間中 {live['open']}件（いまの平均 {live['open_pnl'] * 100:+.1f}%）"
+    return s
+
+
+def picks_html(picks, live, q, last_date):
+    """今日のおすすめ（この研究の最大3銘柄）。1銘柄ずつ「数字＋チャート＋理由」をセットで見せる"""
+    from html import escape
+    names = _listed_names()
+    cards = []
+    for i, (r, row) in enumerate(picks, 1):
+        code = str(row["code"]); close = float(row["close"])
+        name = names.get(code, "") or _code4(code)
+        conds = [fmt_cond(*c) for c in r["conds"]]
+        vol = row.get("vol20")
+        kp = [("終値", f"{close:,.0f}円", ""),
+              (f"利確 {TPT}", f"{close * (1 + TP):,.0f}円", "tp"),
+              ((f"損切り -{SL * 100:g}%", f"{close * (1 - SL):,.0f}円", "sl") if SL else (f"期限", f"{HOLD}営業日", "")),
+              ("過去の平均損益", f"{r['pnl'] * 100:+.1f}%", "hl"),
+              ("過去の勝率", f"{pct(r['win'])}", ""),
+              ("取引数（5年）", f"{int(r['n'])}回", "")]
+        kpis = "".join(f"<div class='pk-kpi {c}'><span class='l'>{escape(l)}</span><span class='v'>{escape(v)}</span></div>" for l, v, c in kp)
+        d = q.loc[q["code"] == row["code"], ["date", "open", "high", "low", "close"] + (["volume"] if "volume" in q.columns else [])]
+        try:
+            from web_report import _candles_svg
+            chart = _candles_svg(d, buy=close, tp=close * (1 + TP), sl=(close * (1 - SL) if SL else None), months=3)
+        except Exception as e:
+            chart = f"<div class='chart-none'>チャートを作れませんでした（{escape(str(e))[:60]}）</div>"
+        chips = "".join(f"<span class='pk-chip'>{escape(c)}</span>" for c in conds[:4])
+        more = (f"<details class='more'><summary>ほかの条件 {len(conds) - 4}個</summary><div class='pk-chips'>" +
+                "".join(f"<span class='pk-chip'>{escape(c)}</span>" for c in conds[4:]) + "</div></details>") if len(conds) > 4 else ""
+        risk = (f"値動きの大きさ（20日ボラ）{vol * 100:.1f}%/日" if vol == vol and vol is not None else "") + \
+               f"・前日比 {pct(row.get('ret1'))}・20日間 {pct(row.get('ret20'))}"
+        cards.append(
+            "<article class='pk-card'>"
+            f"<div class='pk-top'><div class='pk-rank' aria-label='{i}位'>{i}</div><div>"
+            f"<div class='pk-name'>{escape(name)}</div>"
+            f"<div class='pk-meta'>{escape(_code4(code))}・{escape(str(row['sector']))}</div></div></div>"
+            f"<div class='pk-kpis'>{kpis}</div>"
+            f"<div class='pk-chart'>{chart}</div>"
+            f"<div class='pk-why'><b>選んだ理由</b>：過去5年、同じ条件の日に翌朝の始値で買うと {int(r['n'])}回中 {pct(r['win'])} が{TPT}に届き、"
+            f"1回あたりの平均損益は {r['pnl'] * 100:+.1f}%。<div class='pk-chips'>{chips}</div>{more}</div>"
+            f"<div class='pk-risk'>{escape(risk)}</div></article>")
+    body = (f"<div class='pk-grid'>{''.join(cards)}</div>" if cards else
+            "<div class='pk-empty'><b>今日は見送り</b>：過去の平均損益が十分で、値動きが荒すぎない銘柄がありませんでした。"
+            "無理に買わないのも作戦です。</div>")
+    ll = _live_line(live)
+    return (f"{PICKS_START}\n" + (TOP_CSS if PROFILE != "short" else "") +
+            f"<section class='pk-sec' style='--lab:{LAB_COLOR}'>"
+            + (f"<h2>今日のおすすめ（データ日 {last_date.date()}）</h2>" if PROFILE != "short" else "") +
+            f"<div class='pk-head'><span class='pk-lab'>{escape(LAB)}</span><span class='pk-goal'>{escape(GOAL)}</span></div>"
+            + (f"<div class='pk-live'>{escape(ll)}</div>" if ll else "") + body +
+            "<div class='note'>過去の平均損益の高い順に最大3銘柄（研究①②を合わせて同じ業種は2銘柄まで）。値動きが荒すぎる銘柄・保有期間中に推奨済みの銘柄は除いています。"
+            "過去の統計で、実際の成績は表示より下がることがあります。投資助言ではありません。</div>"
+            f"</section>\n{PICKS_END}")
+
+
+def market_html(q, last_date):
+    """市場の状況（研究①の欄だけが作る）：地合い・業種の資金の流れ・信用買い残・海外市場"""
+    from html import escape
+    t = q[q["date"] == last_date]
+    cards = []
+    try:   # 地合い：25日線より上の銘柄の割合
+        s = q.groupby("date")["mkt_above25"].first().sort_index().dropna()
+        v, v5 = float(s.iloc[-1]), float(s.iloc[-6]) if len(s) > 5 else None
+        tag = ("bad", "弱い") if v < 0.35 else (("good", "強い") if v > 0.65 else ("mid", "ふつう"))
+        cards.append("<div class='mk-card'><h3>地合い（相場全体の強さ）</h3>"
+                     f"<div><span class='mk-big'>{v * 100:.0f}%</span><span class='mk-tag {tag[0]}'>{tag[1]}</span></div>"
+                     f"<div class='mk-note'>25日移動平均より上にある銘柄の割合"
+                     + (f"（5営業日前 {v5 * 100:.0f}%）" if v5 is not None else "") +
+                     "。35%未満は売られている銘柄が多い状態、65%超は買われている状態。</div></div>")
+    except Exception:
+        pass
+    try:   # 業種の資金の流れ：売買代金で重みをつけた20日騰落
+        tt = t.dropna(subset=["ret20", "tv20"])
+        tt = tt[tt["sector"] != "不明"]
+        g = tt.groupby("sector").apply(lambda x: np.average(x["ret20"], weights=x["tv20"]), include_groups=False).sort_values()
+        top, bot = g.tail(5)[::-1], g.head(5)
+        m = max(abs(g.max()), abs(g.min()), 0.01)
+        def rows(ser, col):
+            return "".join(f"<div class='mk-row'><span>{escape(k)}</span><span class='mk-bar'><i style='left:0;width:{abs(v) / m * 100:.0f}%;background:{col}'></i></span>"
+                           f"<span class='r'>{v * 100:+.1f}%</span></div>" for k, v in ser.items())
+        cards.append("<div class='mk-card'><h3>業種の資金の流れ（20日間）</h3>"
+                     "<div class='mk-note' style='margin:0 0 4px'>買われている業種</div>" + rows(top, "var(--pos)") +
+                     "<div class='mk-note' style='margin:8px 0 4px'>売られている業種</div>" + rows(bot, "var(--neg)") +
+                     "<div class='mk-note'>売買代金の大きい銘柄ほど重く数えた騰落率。</div></div>")
+    except Exception as e:
+        print("業種の流れの計算に失敗:", e)
+    try:   # 信用買い残（個人投資家の買いの勢い）
+        if "mkt_mg_chg4" in q.columns:
+            s = q.groupby("date")["mkt_mg_chg4"].first().sort_index().dropna()
+            v = float(s.iloc[-1])
+            cards.append("<div class='mk-card'><h3>信用買い残（個人の買い越しの勢い）</h3>"
+                         f"<div><span class='mk-big'>{v * 100:+.1f}%</span><span class='mk-tag {('bad' if v > 0.05 else ('good' if v < 0 else 'mid'))}'>{('急増' if v > 0.05 else ('減少' if v < 0 else '横ばい'))}・4週間</span></div>"
+                         "<div class='mk-note'>信用取引で買っている残高の変化（売買代金5億円以上の銘柄の中央値）。"
+                         "大きく増えたあとは、下げたときに売りが出やすくなります。</div></div>")
+    except Exception:
+        pass
+    try:   # 投資家の売買（投資部門別売買状況・週次）
+        w = investor_weekly()
+        if w is not None and len(w) > 10:
+            last = w.iloc[-1]
+            m = max(abs(float(w[f"{k}_net4"].dropna().quantile(q_))) for k, _, _ in INV_COLS for q_ in (0.05, 0.95)) or 0.01
+            rows = []
+            for k, _, nm in INV_COLS:
+                v = float(last[f"{k}_net4"]); hist = w[f"{k}_net4"].dropna()
+                rk = float((hist < v).mean())
+                note = "（過去で上位1割の買い）" if rk >= 0.9 else ("（過去で下位1割の売り）" if rk <= 0.1 else "")
+                col = "var(--pos)" if v > 0 else "var(--neg)"
+                rows.append(f"<div class='mk-row' style='grid-template-columns:9.5em 1fr 4.6em'><span>{escape(nm)}</span>"
+                            f"<span class='mk-bar'><i style='left:0;width:{min(100, abs(v) / m * 100):.0f}%;background:{col}'></i></span>"
+                            f"<span class='r'>{v * 100:+.2f}%</span></div>"
+                            + (f"<div class='mk-note' style='margin:0 0 4px'>{note}</div>" if note else ""))
+            cards.append("<div class='mk-card'><h3>投資家の売買（直近4週の買い越し）</h3>" + "".join(rows) +
+                         f"<div class='mk-note'>東証プライムの投資部門別売買状況（JPX・週次、{pd.Timestamp(last['EnDate']).date()}までの週、"
+                         f"{pd.Timestamp(last['PubDate']).date()}公表）。買い越し額÷売買代金合計。プラス＝買い越し。</div></div>")
+    except Exception as e:
+        print("投資家の売買の欄の作成に失敗:", e)
+    panel, warn = overseas_panel(compact=True)
+    cards.append("<div class='mk-card'><h3>海外市場（日本の朝の時点の直近終値）</h3>" + panel +
+                 ("<div class='mk-note' style='color:var(--warn)'><b>注意</b>：" + "。".join(escape(w) for w in warn) + "。</div>" if warn else "") +
+                 "</div>")
+    return (f"{MARKET_START}\n<section class='pk-sec'><h2>市場の状況</h2><div class='mk-grid'>{''.join(cards)}</div></section>\n{MARKET_END}")
+
+
+def top_signals_html(state, q, last_date, picks=None):
+    """トップページの欄：今日のおすすめ（＋研究①は市場の状況）＋詳しい一覧。情報として出すだけ"""
+    if picks is None:
+        picks = select_picks(state, q, last_date)
+    try:
+        live = live_record(q)
+    except Exception as e:
+        print("実戦成績の計算に失敗:", e)
+        live = None
+    out = [picks_html(picks, live, q, last_date)]
+    if PROFILE != "short":
+        try:
+            out.append(market_html(q, last_date))
+        except Exception as e:
+            print("市場の状況の作成に失敗:", e)
+    out.append(details_html(state, q, last_date))
+    return "\n".join(out)
+
+
+def select_picks(state, q, last_date):
+    """今日のおすすめ（メールと同じ）：平均損益の高い順に最大3銘柄・同じ業種は2銘柄まで・保有期間中に推奨済みの銘柄は除く"""
+    picks, per = [], {}
+    # 2026-12-15：研究①②を合わせても同じ業種は2銘柄まで・同じ銘柄は片方だけ（12/3〜 は両方でフジクラ・ＪＸ金属を重ねて推奨し、集中した）
+    other = _other_part()
+    ex = set(recent_picks(q, last_date))
+    if other and other.get("data_date") == str(last_date.date()):
+        for sec in other.get("sectors", []):
+            per[sec] = per.get(sec, 0) + 1
+        ex |= {str(c) for c in other.get("codes5", [])}
+    for r, row in top_ranked(state, q, last_date, k=30, exclude=ex):
+        sec = str(row["sector"])
+        if per.get(sec, 0) >= 2:
+            continue
+        per[sec] = per.get(sec, 0) + 1
+        picks.append((r, row))
+        if len(picks) >= 3:
+            break
+    return picks
+
+
+def details_html(state, q, last_date):
+    """採用ルールに直近データ日で当てはまる銘柄・上位10銘柄の詳しい欄（トップページの下の方）"""
     from html import escape
     champ = state["champion"]
     allsig = today_signals(q, champ["conds"], last_date, limit=None)
@@ -3005,20 +3293,15 @@ def top_signals_html(state, q, last_date):
     except Exception:
         pass
     basewin = state.get("baseline", {}).get("win")
-    head = (f"<h2>🏆 {LAB} 勝率の高い順 上位10銘柄（データ日 {last_date.date()}）</h2>"
+    head = (f"<h2>{LAB} の候補 上位10銘柄（過去の平均損益の高い順・データ日 {last_date.date()}）</h2>"
             f"<div class='card strong'><div class='stat'>研究で調べたルール（5年分で取引数{MIN_N}以上・3期間とも平均損益プラスのもの）の中から、"
-            f"各銘柄が当てはまるルールのうち<b>過去の勝率が最も高いもの</b>を選び、その勝率の高い順に並べています。"
+            f"各銘柄が当てはまるルールのうち<b>過去の平均損益が最も高いもの</b>を選び、その順に並べています"
+            f"（平均損益{pct(PICK_PNL_MIN, 0)}未満のルールと、20日ボラ{PICK_VOL_MAX * 100:g}%超・{PICK_VOL_MIN * 100:g}%未満の銘柄は除外）。"
             f"勝ち＝<b>翌営業日の始値</b>で買い、{HOLD}営業日以内に<b>{TPT}</b>に届くこと（届かなければ{HOLD}営業日目の終値で売る）。"
             + (f"保有中に買値の<b>-{SL * 100:g}%</b>まで下がったら損切り。" if SL else "") +
             f"条件なしの勝率は {pct(basewin)}。海外市場（米国株・VIX・金利・為替・原油）の状態を条件に含むルールも対象です。"
             f"<br>更新 {dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime('%Y-%m-%d %H:%M')}"
             f"（平日の朝8時・16時に自動更新）</div>")
-    panel, warn = overseas_panel() if PROFILE != "short" else ("", [])   # 海外市場の表は研究①の欄にだけ出す
-    if panel:
-        head += "<h3>🌎 海外市場の状況（日本の朝の時点で分かっている直近の終値）</h3>" + panel
-    if warn:
-        head += ("<div class='card'><div class='stat'><b>⚠ 注意</b>：" + "。".join(escape(w) for w in warn) +
-                 "。下の勝率は過去の平均で、このような日は翌朝の始値が大きく動くことがあります。</div></div>")
     ranked = []
     try:
         ranked = top_ranked(state, q, last_date)
@@ -3033,6 +3316,7 @@ def top_signals_html(state, q, last_date):
             f"<td data-v='{r['pnl']}'>{pct(r['pnl'],2)}</td>"
             f"<td style='font-size:0.85em;text-align:left'>{escape('／'.join(fmt_cond(*c) for c in r['conds']))}</td></tr>"
             for i, (r, row) in enumerate(ranked, 1))
+        head += "<details class='more'><summary>上位10銘柄の一覧とチャートを見る</summary>"
         head += ("<div class='tablewrap'><table><thead><tr><th>順位</th><th>銘柄名</th><th>コード</th><th>業種</th><th>終値</th>"
                  "<th>前日比</th><th>過去の勝率</th><th>取引数</th><th>平均損益</th><th>当てはまったルール</th></tr></thead>"
                  f"<tbody>{rows}</tbody></table></div>")
@@ -3047,7 +3331,7 @@ def top_signals_html(state, q, last_date):
             f"<div class='px'><b>終値 {row['close']:,.0f}円</b>　<span class='tp'>{TPT} {row['close']*(1+TP):,.0f}円</span></div>"
             f"{_chart(q, row['code'], float(row['close']))}</div>"
             for i, (r, row) in enumerate(ranked, 1))
-        head += f"<div class='pick-list'>{cards}</div>"
+        head += f"<div class='pick-list'>{cards}</div></details>"
     else:
         head += "<div class='stat'>今日は条件なしより勝率の高いルールに当てはまる銘柄がありませんでした。</div>"
     head += (f"<h3>🎯 勝率がいちばん高いルール（過去5年の勝率 {pct(champ['win'])}・取引数 {champ['n']}）に当てはまる銘柄</h3>"
@@ -3098,15 +3382,29 @@ def splice_top_block(block):
     if not os.path.exists(INDEX_HTML):
         return
     t = open(INDEX_HTML, encoding="utf-8").read()
-    if SIG_START in t and SIG_END in t:
-        a = t.index(SIG_START); b = t.index(SIG_END) + len(SIG_END)
-        t = t[:a] + block + t[b:]
-    else:
-        m = ((re.search(re.escape("<!--RULE_SIGNALS_END-->"), t) if PROFILE == "short" else None)
-             or re.search(r'<div class="date-badge">.*?</div>', t, flags=re.S) or re.search(r"</h1>", t))
-        if not m:
-            return
-        t = t[:m.end()] + "\n" + block + t[m.end():]
+    # 2026-12-15：欄は「今日のおすすめ（①・②）→ 市場の状況 → 詳しい一覧（①・②）」の順。
+    # 下書きに入っている区切りごとに、ページにあれば差し替え、無ければ決まった場所の後ろに入れる
+    anchors = {"RULE_PICKS": [], "SHORT_PICKS": ["RULE_PICKS"], "MARKET": ["SHORT_PICKS", "RULE_PICKS"],
+               "RULE_SIGNALS": ["MARKET", "SHORT_PICKS", "RULE_PICKS"], "SHORT_SIGNALS": ["RULE_SIGNALS", "MARKET"]}
+    secs = re.findall(r"(<!--([A-Z_]+)_START-->.*?<!--\2_END-->)", block, flags=re.S) or [(block, SIG_START[4:-8])]
+    for html, name in secs:
+        S, E = f"<!--{name}_START-->", f"<!--{name}_END-->"
+        if S in t and E in t:
+            a = t.index(S); b = t.index(E) + len(E)
+            t = t[:a] + html + t[b:]
+            continue
+        pos = None
+        for an in anchors.get(name, []):
+            e = f"<!--{an}_END-->"
+            if e in t:
+                pos = t.index(e) + len(e)
+                break
+        if pos is None:
+            m = re.search(r'<div class="date-badge">.*?</div>', t, flags=re.S) or re.search(r"</h1>", t)
+            if not m:
+                continue
+            pos = m.end()
+        t = t[:pos] + "\n" + html + t[pos:]
     # メニューに「勝率改善ルール」が無い古いトップページなら足す
     if 'href="rules.html"' not in t:
         t = re.sub(r'(<div class="nav">.*?)(</div>)', r'\1<a href="rules.html">🎯 勝率改善ルール</a>\2', t, count=1, flags=re.S)
@@ -3160,17 +3458,24 @@ def update_pool(state, q, edges, last_date):
     state["pool"] = {"date": str(last_date.date()), "rules": pool}
 
 
-def top_ranked(state, q, last_date, k=10):
-    """直近データ日の銘柄ごとに、当てはまる「信頼できるルール」のうち過去の勝率が最も高いものを選び、勝率の高い順に k 銘柄"""
+def top_ranked(state, q, last_date, k=10, exclude=()):
+    """直近データ日の銘柄ごとに、当てはまる「信頼できるルール」のうち過去の平均損益が最も高いものを選び、平均損益の高い順に k 銘柄。
+    2026-12-15 から：勝率ではなく平均損益で並べる・ルールの平均損益が PICK_PNL_MIN 未満は使わない・
+    20日ボラが PICK_VOL_MIN〜PICK_VOL_MAX の外の銘柄と exclude（保有期間中の推奨済み）は外す"""
     today = q[q["date"] == last_date]
     if today.empty:
         return []
+    if "vol20" in today.columns:
+        v = today["vol20"]
+        today = today[(v >= PICK_VOL_MIN) & (v <= PICK_VOL_MAX)]
+    if exclude:
+        today = today[~today["code"].astype(str).isin({str(c) for c in exclude})]
     basewin = (state.get("baseline") or {}).get("win") or 0
     rules = [r for r in (state.get("pool") or {}).get("rules", []) if r.get("ok")]
     rules += [{"conds": [s["cond"]], "n": s["n"], "win": s["win"], "pnl": s["pnl"]}
               for s in (state.get("singles") or []) if s.get("ok")]
-    rules = [r for r in rules if (r.get("win") or 0) > basewin]
-    rules.sort(key=lambda r: (-r["win"], -r["n"]))
+    rules = [r for r in rules if (r.get("win") or 0) > basewin and (r.get("pnl") or 0) >= PICK_PNL_MIN]
+    rules.sort(key=lambda r: (-r["pnl"], -r["win"], -r["n"]))
     best = {}
     for r in rules:
         codes = today.loc[apply(today, r["conds"]), "code"]
@@ -3183,8 +3488,81 @@ def top_ranked(state, q, last_date, k=10):
     for c, r in best.items():
         row = today[today["code"] == c].iloc[0]
         out.append((r, row))
-    out.sort(key=lambda x: (-x[0]["win"], -x[0]["n"], -(x[1]["tv20"] if x[1]["tv20"] == x[1]["tv20"] else 0)))
+    out.sort(key=lambda x: (-x[0]["pnl"], -x[0]["win"], -(x[1]["tv20"] if x[1]["tv20"] == x[1]["tv20"] else 0)))
     return out[:k]
+
+
+def _read_live():
+    try:
+        d = pd.read_csv(LIVE_CSV, dtype={"code": str})
+        d["date"] = pd.to_datetime(d["date"])
+        return d
+    except Exception:
+        return pd.DataFrame(columns=["date", "code", "name", "sector", "close", "win", "pnl"])
+
+
+def recent_picks(q, last_date):
+    """保有期間（HOLD 営業日）がまだ終わっていない過去の推奨銘柄（同じ銘柄を毎日重ねて推奨しないため）"""
+    d = _read_live()
+    if d.empty:
+        return set()
+    days = sorted(q.loc[q["date"] <= last_date, "date"].unique())
+    if len(days) <= HOLD:
+        return set(d["code"].astype(str))
+    since = pd.Timestamp(days[-HOLD])
+    return set(d.loc[(d["date"] >= since) & (d["date"] < last_date), "code"].astype(str))
+
+
+def log_picks(picks, names, last_date):
+    """その日の推奨を LIVE_CSV に記録（同じデータ日の分は置き換え）"""
+    d = _read_live()
+    d = d[d["date"] != pd.Timestamp(last_date)]
+    rows = [{"date": pd.Timestamp(last_date), "code": str(row["code"]), "name": names.get(str(row["code"]), ""),
+             "sector": str(row["sector"]), "close": float(row["close"]), "win": r["win"], "pnl": r["pnl"]}
+            for r, row in picks]
+    d = pd.concat([d, pd.DataFrame(rows)], ignore_index=True) if rows else d
+    d = d.sort_values(["date", "code"])
+    d["date"] = d["date"].dt.strftime("%Y-%m-%d")
+    os.makedirs(RDIR, exist_ok=True)
+    d.to_csv(LIVE_CSV, index=False)
+
+
+def live_record(q):
+    """実戦成績：記録した推奨を、翌営業日の始値で買って勝ちの定義どおりに売った場合の結果（保有中は直近終値で評価）"""
+    d = _read_live()
+    if d.empty:
+        return {"rows": [], "closed": 0}
+    px = {c: g.sort_values("date") for c, g in q[q["code"].astype(str).isin(set(d["code"].astype(str)))].groupby(q["code"].astype(str))}
+    rows = []
+    for r in d.itertuples():
+        g = px.get(str(r.code))
+        if g is None:
+            continue
+        g = g[g["date"] > r.date].head(HOLD)
+        if g.empty:
+            rows.append({"date": r.date, "code": str(r.code), "name": r.name, "res": "買い待ち", "pnl": None, "days": 0})
+            continue
+        buy = float(g["open"].iloc[0]); res = None; pnl = None
+        for k_, (o, h, l) in enumerate(zip(g["open"], g["high"], g["low"])):
+            if SL and l <= buy * (1 - SL):
+                res = "損切り"; pnl = (o / buy - 1) if (k_ > 0 and o < buy * (1 - SL)) else -SL
+                break
+            if h >= buy * (1 + TP):
+                res = "勝ち"; pnl = TP
+                break
+        if res is None:
+            pnl = float(g["close"].iloc[-1]) / buy - 1
+            res = "時間切れ" if len(g) >= HOLD else "保有中"
+        rows.append({"date": r.date, "code": str(r.code), "name": r.name, "res": res, "pnl": pnl, "days": len(g)})
+    closed = [x for x in rows if x["res"] in ("勝ち", "損切り", "時間切れ")]
+    wins = sum(1 for x in closed if x["res"] == "勝ち")
+    return {"rows": rows, "closed": len(closed), "wins": wins,
+            "win": (wins / len(closed)) if closed else None,
+            "pnl": (sum(x["pnl"] for x in closed) / len(closed)) if closed else None,
+            "open": sum(1 for x in rows if x["res"] == "保有中"),
+            "open_pnl": (sum(x["pnl"] for x in rows if x["res"] == "保有中") /
+                         max(1, sum(1 for x in rows if x["res"] == "保有中"))),
+            "since": str(pd.Timestamp(d["date"].min()).date())}
 
 
 def single_report(q, edges, base):
@@ -3237,25 +3615,41 @@ MAIL_JSON = os.path.join("rules", "mail_top3.json")
 MAIL_PART = os.path.join(RDIR, "mail_part.json")       # この研究の欄（もう一方の研究の欄と合わせてメールにする）
 
 
-def write_mail(state, q, last_date):
+def _other_part():
+    """もう一方の研究の今日の欄（GitHub の最新を優先。無ければ手元のファイル）"""
+    f = os.path.join("rules", "mail_part.json") if PROFILE == "short" else os.path.join("rules", "short", "mail_part.json")
+    try:
+        r_ = subprocess.run(["git", "show", "origin/main:" + f.replace(os.sep, "/")], capture_output=True, timeout=60)
+        if r_.returncode == 0:
+            return json.loads(r_.stdout.decode("utf-8"))
+    except Exception:
+        pass
+    try:
+        return json.load(open(f, encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def write_mail(state, q, last_date, picks=None):
     """この研究の欄（最大3銘柄）を MAIL_PART に保存し、研究①・②の欄を合わせた1通を rules/mail_top3.* に書く"""
     import mail_report
     # 利用者指定（2026-12-03）：各研究とも1日最大3銘柄、同じ業種は最大2銘柄まで（勝率の高い順に選び、3つ目の同業種は飛ばす）
-    picks, per = [], {}
-    for r, row in top_ranked(state, q, last_date, k=30):
-        sec = str(row["sector"])
-        if per.get(sec, 0) >= 2:
-            continue
-        per[sec] = per.get(sec, 0) + 1
-        picks.append((r, row))
-        if len(picks) >= 3:
-            break
+    names = _listed_names()
+    if picks is None:
+        picks = select_picks(state, q, last_date)
     desc = (f"{HOLD}営業日（約{PERIOD}）以内に{TPT}を狙う短期売買（-{SL * 100:g}%で損切り）" if PROFILE == "short"
             else f"{HOLD}営業日（約{PERIOD}）以内に{TPT}を狙う")
-    part = mail_report.build_part(LAB, desc, picks, _listed_names(), last_date,
-                                  (state.get("baseline") or {}).get("win"), q, fmt_cond, _code4, pct, HOLD, TP)
+    log_picks(picks, names, last_date)
+    try:
+        live = _live_line(live_record(q))
+    except Exception:
+        live = ""
+    part = mail_report.build_part(LAB, desc, picks, names, last_date,
+                                  (state.get("baseline") or {}).get("win"), q, fmt_cond, _code4, pct, HOLD, TP, live=live)
     _, warn = overseas_panel()
     part["warn"] = warn
+    part["sectors"] = [str(row["sector"]) for _, row in picks]
+    part["codes5"] = [str(row["code"]) for _, row in picks]
     os.makedirs(RDIR, exist_ok=True)
     json.dump(part, open(MAIL_PART, "w", encoding="utf-8"), ensure_ascii=False)
     # もう一方の研究の欄は、GitHub の最新（実行中にもう一方が push した分）を優先して読む（研究①②が同時に終わると古い欄になるため）
@@ -4306,7 +4700,7 @@ def git_push(msg):
         print("git", " ".join(a), "->", r.returncode, (r.stdout + r.stderr).strip()[:300])
         return r.returncode
     run("add", *[p for p in (RULES_MD, RULES_HTML, STATE, os.path.join(RDIR, "feature_report.md"), ROBUST_MD, ROBUST_HTML,
-                             SIG_HTML, INDEX_HTML, TOP_STAGE, MAIL_HTML, MAIL_TXT, MAIL_JSON, MAIL_PART)
+                             SIG_HTML, INDEX_HTML, TOP_STAGE, MAIL_HTML, MAIL_TXT, MAIL_JSON, MAIL_PART, LIVE_CSV)
                  if os.path.exists(p)])
     if run("commit", "-m", msg) != 0:
         return
@@ -4394,12 +4788,13 @@ def main():
     # ルールページは毎回作り直す。トップページの欄は朝8時・16時の top_page.yml（--page-only）だけが更新する
     write_outputs(state, q, last_date, top=a.page_only)
     try:   # トップの欄の下書き（表示はしない。朝8時・16時の top_page.yml が --splice-top で貼る）
-        open(TOP_STAGE, "w", encoding="utf-8").write(top_signals_html(state, q, last_date))
+        picks = select_picks(state, q, last_date)
+        open(TOP_STAGE, "w", encoding="utf-8").write(top_signals_html(state, q, last_date, picks))
         print(f"{TOP_STAGE} を更新（トップの欄の下書き）")
     except Exception as e:
         print("トップの欄の下書きの作成に失敗:", e)
     try:   # 平日朝8:15のメール「今日の注目株TOP3」の本文（Claude のクラウド定期実行がこれを読んで送る）
-        write_mail(state, q, last_date)
+        write_mail(state, q, last_date, locals().get("picks"))
         print(f"{MAIL_HTML} を更新（朝のメールの本文）")
     except Exception as e:
         print("朝のメールの本文の作成に失敗:", e)

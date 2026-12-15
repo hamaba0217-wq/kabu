@@ -145,7 +145,7 @@ def spark_chart(d, close, tp=0.10, days=20):
             f'<span style="color:{TGT}">┈</span>=目標 {tgt:,.0f}円）と出来高（下段）</div></div>')
 
 
-def build_part(lab, desc, ranked, names, last_date, basewin, q, fmt_cond, code4, pct, hold, tp):
+def build_part(lab, desc, ranked, names, last_date, basewin, q, fmt_cond, code4, pct, hold, tp, live=""):
     """1つの研究の欄（最大3銘柄）。ranked = (ルール, 銘柄の行) の組。もう一方の研究の欄と assemble で1通にまとめる"""
     ld = last_date.date() if hasattr(last_date, "date") else last_date
     tpt = f"+{tp * 100:g}%"
@@ -170,9 +170,9 @@ def build_part(lab, desc, ranked, names, last_date, basewin, q, fmt_cond, code4,
             f'<div style="font-size:12px;color:{SUB}">{escape(lab)} {i}位　{escape(str(row.get("sector", "")))}</div>'
             f'<div style="font-size:18px;font-weight:700;color:{INK};margin:2px 0 6px">{escape(name)} '
             f'<span style="font-size:13px;color:{SUB};font-weight:400">({escape(code4(code))})</span></div>'
-            f'<div style="font-size:14px;color:{INK};margin:0 0 4px">過去の勝率 '
-            f'<b style="font-size:22px;color:{TGT}">{pct(win)}</b>'
-            + (f' <span style="font-size:12px;color:{SUB}">（条件なしの約{times:.1f}倍）</span>' if times else "") + '</div>'
+            f'<div style="font-size:14px;color:{INK};margin:0 0 4px">過去の平均損益 '
+            f'<b style="font-size:22px;color:{TGT}">{_spct(pnl, 1)}</b>'
+            f' <span style="font-size:13px;color:{SUB}">勝率 {pct(win)}（{n}回）</span></div>'
             f'<div style="font-size:14px;color:{INK}">終値 <b>{_yen(close)}</b> → {tpt}で <b style="color:{TGT}">{_yen(close * (1 + tp))}</b></div>'
             f'<div style="font-size:12px;color:{SUB};margin:2px 0 8px">{escape(now)}</div>'
             f'{chart}'
@@ -180,16 +180,16 @@ def build_part(lab, desc, ranked, names, last_date, basewin, q, fmt_cond, code4,
             f'<ul style="margin:0;padding-left:20px;font-size:13px;line-height:1.7;color:{INK}">'
             + "".join(f"<li>{w}</li>" for w in why) + "</ul></td></tr>")
         texts.append(f"{lab} {i}位 {name}（{code4(code)}）{row.get('sector', '')}\n"
-                     f"  過去の勝率 {pct(win)}（{n}回）・平均損益 {_spct(pnl, 2)}\n"
+                     f"  過去の平均損益 {_spct(pnl, 2)}・勝率 {pct(win)}（{n}回）\n"
                      f"  終値 {_yen(close)} → {tpt}の水準 {_yen(close * (1 + tp))}／{now}\n"
                      f"  当てはまった条件：{'／'.join(conds)}")
         codes.append(code4(code))
     if not cards:
-        cards.append(f'<tr><td style="padding:12px 16px;font-size:14px;color:{INK};border-top:1px solid {LINE}">今日は、条件なしより過去の勝率が高いルールに'
-                     f'当てはまる銘柄がありませんでした。</td></tr>')
-        texts.append("今日は、条件なしより過去の勝率が高いルールに当てはまる銘柄がありませんでした。")
+        cards.append(f'<tr><td style="padding:12px 16px;font-size:14px;color:{INK};border-top:1px solid {LINE}"><b>今日は見送り</b>：過去の平均損益が十分で、'
+                     f'値動きが荒すぎない銘柄がありませんでした。無理に買わないのも作戦です。</td></tr>')
+        texts.append("今日は見送り：過去の平均損益が十分で、値動きが荒すぎない銘柄がありませんでした。")
     return {"lab": lab, "desc": desc, "data_date": str(ld), "tpt": tpt, "hold": hold,
-            "cards": "".join(cards), "text": "\n\n".join(texts), "codes": codes}
+            "cards": "".join(cards), "text": "\n\n".join(texts), "codes": codes, "live": live}
 
 
 def assemble(parts, warn=None):
@@ -214,8 +214,10 @@ def assemble(parts, warn=None):
             f'<div style="font-size:16px;font-weight:700">{escape(p["lab"])}の注目株</div>'
             f'<div style="font-size:12px;line-height:1.6;margin-top:2px">{escape(p["desc"])}'
             f'（{p["data_date"][5:].replace("-", "/")}終値まで・最大3銘柄・同じ業種は2銘柄まで）</div></td></tr>'
+            + (f'<tr><td style="padding:8px 16px;background:#f3f4f6;font-size:12px;color:{INK};line-height:1.6">{escape(p["live"])}</td></tr>'
+               if p.get("live") else "")
             + p["cards"])
-        texts.append(f"■{p['lab']}の注目株：{p['desc']}\n\n{p['text']}")
+        texts.append(f"■{p['lab']}の注目株：{p['desc']}\n" + (f"{p['live']}\n" if p.get("live") else "") + f"\n{p['text']}")
     html = (
         '<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1"></head>'
@@ -226,8 +228,8 @@ def assemble(parts, warn=None):
         f'<tr><td style="padding:16px 16px 10px">'
         f'<div style="font-size:12px;color:{SUB}">株ルール研究｜{ld:%Y年%m月%d日}の終値までのデータ</div>'
         f'<div style="font-size:20px;font-weight:700;color:{INK};margin-top:2px">今日の注目株</div>'
-        f'<div style="font-size:13px;color:{SUB};margin-top:6px;line-height:1.6">2つの研究それぞれで、過去5年に'
-        f'「<b>今朝の始値で買い、決めた日数以内に目標の上昇に届いた割合</b>」が高い順です。銘柄の上に、どちらの研究の結果かを書いています。過去の統計で、投資助言ではありません。</div></td></tr>'
+        f'<div style="font-size:13px;color:{SUB};margin-top:6px;line-height:1.6">2つの研究それぞれで、過去5年の同じ条件で'
+        f'「<b>今朝の始値で買ったときの1回あたりの平均損益</b>」が高い順です（値動きが荒すぎる銘柄と、保有期間中に推奨済みの銘柄は除きます）。銘柄の上に、どちらの研究の結果かを書いています。過去の統計で、投資助言ではありません。</div></td></tr>'
         f'{warn_html}{"".join(secs)}'
         f'<tr><td style="padding:10px 16px;border-top:1px solid {LINE};font-size:12px;color:{SUB};line-height:1.6">'
         f'チャートの見方：棒の高さ＝終値（上段）と出来高（下段）。<span style="color:{UP}">■</span>上がった日　<span style="color:{DN}">■</span>下がった日　'
@@ -239,7 +241,7 @@ def assemble(parts, warn=None):
         f'　／作成 {made:%m/%d %H:%M}</td></tr>'
         '</table></td></tr></table></body></html>')
     text = (f"今日の注目株（{ld:%Y/%m/%d}の終値までのデータ）\n"
-            "2つの研究それぞれで、過去5年に「今朝の始値で買い、決めた日数以内に目標の上昇に届いた割合」が高い順です。\n\n"
+            "2つの研究それぞれで、過去5年の同じ条件で「今朝の始値で買ったときの1回あたりの平均損益」が高い順です（値動きが荒すぎる銘柄と、保有期間中に推奨済みの銘柄は除きます）。\n\n"
             + ("海外市場の注意：" + "。".join(warn) + "\n\n" if warn else "")
             + "\n\n".join(texts)
             + "\n\n投資助言ではありません。詳しくは https://hamaba0217-wq.github.io/kabu/\n")
