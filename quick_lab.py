@@ -24,12 +24,14 @@ os.chdir(HERE)
 sys.path.insert(0, HERE)
 import rule_lab as L  # noqa: E402
 
-CACHE = os.path.join("output", "quick_features.pkl")
+CACHE = os.path.join("output", "quick_features" + (("_" + os.environ["RULE_LAB_PROFILE"]) if os.environ.get("RULE_LAB_PROFILE") else "") + ".pkl")   # 研究ごとに別ファイル（交互に使っても作り直さずに済む）
 REPORT = os.path.join(L.RDIR, "quick_report.md")   # 研究②（RULE_LAB_PROFILE=short）は rules/short/ に書く
 
 
 def _sig():
     h = hashlib.md5(open("rule_lab.py", "rb").read())
+    # 担当2：研究の種類と利確・損切り・日数が違えば勝ち負けの列も違うので、キャッシュを分ける（同じキャッシュを使い回すと設定を変えても結果が変わらない）
+    h.update("|".join(os.environ.get(k, "") for k in ("RULE_LAB_PROFILE", "RULE_LAB_HOLD", "RULE_LAB_TP", "RULE_LAB_SL")).encode())
     for f in ("raw_quotes.pkl", "fin.pkl", "macro.pkl", "listed.pkl"):
         p = os.path.join("data", f)
         if os.path.exists(p):
