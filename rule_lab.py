@@ -4932,7 +4932,7 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
     CHECK = ("disc_share", "mkt_us_corr20", "mkt_us_corr_chg", "mkt_corr_chg", "stop_lo5", "mkt_stop_lo", "xsec_disp_rel60", "xsec_disp_pk10", "xsec_disp_d4",
              "sec_cap_pk5", "mkt_rate_corr60", "mkt_rate_corr_chg", "mkt_fx_corr_chg", "mg_ratio", "mg_long_chg4", "nk_beta", "ovn20",
              "boj_next", "cb_next", "fomc_next",
-             "frgn_turn", "vol20", "jgb10y_chg20", "us10y_chg20")   # 担当2 48周目：担当1の業種の投げ売り・担当2の金利相関／132周目：金融行事の暦
+             "frgn_turn", "vol20", "jgb10y_chg20", "us10y_chg20", "mcap", "from_lo60", "mg_long_d")   # 担当2 48周目：担当1の業種の投げ売り・担当2の金利相関／132周目：金融行事の暦
     # 担当3 2026-12-16：海外の売り加速なし・ボラ上限・金利の向きを追加。海外の条件は投資部門別のある2022年4月以降しか満たされないので、
     # 外した版は frgn_turn≥-1（データのある週は必ず満たす）に置き換えて期間をそろえる
     crow = []
