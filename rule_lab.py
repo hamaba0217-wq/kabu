@@ -4931,7 +4931,10 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
     # 担当2が検証中の条件について、seeds からその条件を外した版との差（その条件の上乗せが5年分でもあるか）
     CHECK = ("disc_share", "mkt_us_corr20", "mkt_us_corr_chg", "mkt_corr_chg", "stop_lo5", "mkt_stop_lo", "xsec_disp_rel60", "xsec_disp_pk10", "xsec_disp_d4",
              "sec_cap_pk5", "mkt_rate_corr60", "mkt_rate_corr_chg", "mkt_fx_corr_chg", "mg_ratio", "mg_long_chg4", "nk_beta", "ovn20",
-             "boj_next", "cb_next", "fomc_next")   # 担当2 48周目：担当1の業種の投げ売り・担当2の金利相関／132周目：金融行事の暦
+             "boj_next", "cb_next", "fomc_next",
+             "frgn_turn", "vol20", "jgb10y_chg20", "us10y_chg20")   # 担当2 48周目：担当1の業種の投げ売り・担当2の金利相関／132周目：金融行事の暦
+    # 担当3 2026-12-16：海外の売り加速なし・ボラ上限・金利の向きを追加。海外の条件は投資部門別のある2022年4月以降しか満たされないので、
+    # 外した版は frgn_turn≥-1（データのある週は必ず満たす）に置き換えて期間をそろえる
     crow = []
 
     def _psd(rw, ro):   # 担当2 132周目：期間ごとの上乗せ（足した版−外した版）。最後の期間だけ上がる＝見つけた期間だけで効く疑い
@@ -4943,16 +4946,20 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
         cs = [list(c) for c in s.get("conds", [])]
         for j, cnd in enumerate(cs):
             if cnd[0] in CHECK and len(cs) > 1:
-                rw, ro = evaluate(q, cs, edges), evaluate(q, cs[:j] + cs[j + 1:], edges)
+                if cnd[0] == "frgn_turn" and cnd[2] <= -1:
+                    continue   # 期間をそろえる対照そのもの
+                alt_ = cs[:j] + ([["frgn_turn", ">=", -1.0]] if cnd[0] == "frgn_turn" else []) + cs[j + 1:]
+                rw, ro = evaluate(q, cs, edges), evaluate(q, alt_, edges)
                 if rw.get("n") and ro.get("n"):
                     crow.append(f"| {fmt_cond(*cnd)} | {pct(ro['win'])} (n={ro['n']}) | {pct(rw['win'])} (n={rw['n']}) | "
                                 f"{(rw['win'] - ro['win']) * 100:+.1f}pt | {min(x['win'] or 0 for x in ro['splits'])*100:.0f}% → "
                                 f"{min(x['win'] or 0 for x in rw['splits'])*100:.0f}% | {' かつ '.join(fmt_cond(*c) for c in cs[:j] + cs[j + 1:])} | "
-                                f"{_psd(rw, ro)} |")
+                                f"{_psd(rw, ro)} | {pct(ro.get('pnl'), 2)} → {pct(rw.get('pnl'), 2)} |")
     if crow:
         md += ["", "## 検証中の条件の上乗せ（seeds からその条件を外した版との比較）", "",
-               "期間別の差＝期間ごとの（足した版の勝率−外した版の勝率）pt（足した版の取引数）。最後の期間だけ大きいものは手元8か月だけで効いている疑い。", "",
-               "| 条件 | 外した版の勝率 | 足した版の勝率 | 差 | 最悪期間の勝率 | 元の条件 | 期間別の差 |", "|---|---|---|---|---|---|---|"] + crow
+               "期間別の差＝期間ごとの（足した版の勝率−外した版の勝率）pt（足した版の取引数）。最後の期間だけ大きいものは手元8か月だけで効いている疑い。"
+               "海外の売り加速の条件（frgn_turn）は、外した版を frgn_turn≥-1（投資部門別のある2022年4月以降）にして期間をそろえている。", "",
+               "| 条件 | 外した版の勝率 | 足した版の勝率 | 差 | 最悪期間の勝率 | 元の条件 | 期間別の差 | 平均損益（外した版→足した版） |", "|---|---|---|---|---|---|---|---|"] + crow
     # 担当2 136周目：日経寄りの上乗せは期間を追って大きくなった（+0/+3/+8pt）。NT の開きの大きさ（nt_vol60）で取引を3つに分け、
     # どの地合いで日経寄りが効くかを見る（情報用。開きが大きい時だけ効くなら、相場の型が変わると効き目が薄れる）
     try:
