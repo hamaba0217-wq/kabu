@@ -3117,6 +3117,7 @@ TOP_CSS = """<style>
 .mk-bar i{position:absolute;top:0;bottom:0;border-radius:5px}
 .mk-row .r{text-align:right}
 .mk-note{font-size:.8rem;color:var(--muted);margin-top:8px}
+.mk-wide{grid-column:1/-1}.mk-sum h4{margin:14px 0 4px;font-size:.95rem}.mk-sum ul{margin:0;padding-left:1.2em}.mk-sum li{margin:5px 0;line-height:1.7;font-size:.92rem}.mk-src{font-size:.78rem;white-space:nowrap}.mk-mid{position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:var(--border)}.mk-sub{color:var(--muted);font-size:.78rem}
 details.more{margin:10px 0 0} details.more>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:700;color:var(--primary)}
 @media (prefers-reduced-motion:no-preference){.pk-card{transition:border-color .2s}.pk-card:hover{border-color:var(--lab)}}
 </style>"""
@@ -3188,26 +3189,230 @@ def picks_html(picks, live, q, last_date):
             f"</section>\n{PICKS_END}")
 
 
-def market_html(q, last_date):
-    """市場の状況（研究①の欄だけが作る）：地合い・業種の資金の流れ・信用買い残・海外市場"""
-    from html import escape
-    t = q[q["date"] == last_date]
-    cards = []
-    try:   # 地合い：25日線より上の銘柄の割合
+MARKET_NOTE = os.path.join("rules", "market_note.json")   # ニュースの背景（研究担当がニュースを調べて書く。7日を過ぎたら出さない）
+_ASSETS = [("stock", "日本株（TOPIX）", ["1306", "13060"]), ("gold", "金", ["1540", "15400"]),
+           ("jbond", "日本の債券", ["2510", "25100"]), ("fbond", "海外の債券", ["2511", "25110"]),
+           ("reit", "不動産（J-REIT）", ["1343", "13430"]), ("oil", "原油", ["1671", "16710"]),
+           ("copper", "銅（景気の目安）", ["1693", "16930"])]
+_DEF_SEC = ("医薬品", "食料品", "電気・ガス", "情報・通信", "陸運", "小売", "サービス")
+_CYC_SEC = ("銀行", "証券", "保険", "鉱業", "非鉄", "鉄鋼", "石油", "海運", "電気機器", "機械", "輸送用", "化学", "卸売", "その他金融")
+
+
+def _mk_metrics(q, last_date):
+    """市場の状況の数字（カードとまとめの両方で使う）。取れないものは入れない"""
+    mx = {}
+    try:
         s = q.groupby("date")["mkt_above25"].first().sort_index().dropna()
-        v, v5 = float(s.iloc[-1]), float(s.iloc[-6]) if len(s) > 5 else None
+        mx["br"] = float(s.iloc[-1])
+        mx["br5"] = float(s.iloc[-6]) if len(s) > 5 else None
+    except Exception:
+        pass
+    try:
+        tt = q[q["date"] == last_date].dropna(subset=["ret20", "tv20"])
+        tt = tt[tt["sector"] != "不明"]
+        mx["sec"] = tt.groupby("sector").apply(lambda x: np.average(x["ret20"], weights=x["tv20"]), include_groups=False).sort_values()
+    except Exception as e:
+        print("業種の流れの計算に失敗:", e)
+    try:
+        if "mkt_mg_chg4" in q.columns:
+            mx["mg"] = float(q.groupby("date")["mkt_mg_chg4"].first().sort_index().dropna().iloc[-1])
+    except Exception:
+        pass
+    try:
+        w = investor_weekly()
+        if w is not None and len(w) > 10:
+            mx["inv"] = w
+    except Exception as e:
+        print("投資家の売買の読み込みに失敗:", e)
+    for k, nm, codes in _ASSETS:
+        try:
+            e = _etf(q, codes)
+            c = e["close"].dropna().sort_index()
+            c = c[c.index <= last_date]
+            if len(c) >= 22:
+                mx["a_" + k] = (nm, float(c.iloc[-1] / c.iloc[-21] - 1), float(c.iloc[-1] / c.iloc[-6] - 1))
+        except Exception:
+            pass
+    try:
+        import macro
+        m = macro.load()
+        m = m[m.index <= last_date]
+        for k in ("jgb10y", "jgb2y", "us10y", "usdjpy", "vix"):
+            if k in m.columns:
+                s = m[k].dropna()
+                if len(s) >= 21:
+                    mx[k] = (float(s.iloc[-1]), float(s.iloc[-21]), s.index[-1])
+    except Exception as e:
+        print("金利・為替の読み込みに失敗:", e)
+    return mx
+
+
+def _mk_story(mx):
+    """数字から『いま起きていること・研究のルールにとっての意味・これからの注目点』を作る（決まった規則で機械的に）"""
+    now, mean, watch = [], [], []
+    a = lambda k: mx.get("a_" + k)
+    st, gd, jb, rt, cu, oil = a("stock"), a("gold"), a("jbond"), a("reit"), a("copper"), a("oil")
+    p = lambda v: f"{v * 100:+.1f}%"
+    # 1) 株と安全資産（金・債券）
+    if st:
+        safe = [f"{x[0]}（{p(x[1])}）" for x in (gd, jb) if x and x[1] > 0.005]
+        if st[1] <= -0.02 and safe:
+            now.append(f"<b>リスク回避</b>：日本株が20日で{p(st[1])}下がる一方、{'・'.join(safe)}が上がっています。株から『値下がりしにくい資産』へお金が移る動きです。"
+                       + (f"ただし金も{p(gd[1])}と下がっており、安全な資産の中でも債券が選ばれています。" if gd and gd[1] <= -0.02 else ""))
+        elif st[1] <= -0.02:
+            now.append(f"<b>株が売られている</b>：日本株は20日で{p(st[1])}。金や債券にもお金は向かっておらず、現金に戻している動きです。")
+        elif st[1] >= 0.02 and gd and gd[1] < 0:
+            now.append(f"<b>リスクを取る動き</b>：日本株が20日で{p(st[1])}上がり、金は{p(gd[1])}。安全資産から株へお金が移っています。")
+        elif st[1] >= 0.02 and gd and gd[1] > 0.02:
+            now.append(f"<b>お金がだぶついている</b>：日本株（{p(st[1])}）も金（{p(gd[1])}）も上昇。物価高やお金の価値の目減りに備えて、モノや株にお金が向かう動きです。")
+        else:
+            now.append(f"<b>株は方向感が乏しい</b>：日本株は20日で{p(st[1])}（5日で{p(st[2])}）。")
+    # 2) 金利と業種（銀行・不動産）
+    sec = mx.get("sec")
+    bank = None
+    if sec is not None:
+        b_ = [v for k, v in sec.items() if "銀行" in k]
+        bank = b_[0] if b_ else None
+    j10 = mx.get("jgb10y")
+    if j10:
+        d = (j10[0] - j10[1]) * 100
+        if d <= -5:
+            now.append(f"<b>日本の長期金利が低下</b>：10年国債の利回りが{j10[1]:.2f}%→{j10[0]:.2f}%（{d:+.0f}bp）。金利が下がると銀行の貸出のもうけ（利ざや）が減ると見られ、"
+                       + (f"銀行業は20日で{p(bank)}と売られています。" if bank is not None else "銀行株が売られやすくなります。")
+                       + (f"金利の低下は不動産（J-REIT {p(rt[1])}）には追い風です。" if rt else ""))
+        elif d >= 5:
+            now.append(f"<b>日本の長期金利が上昇</b>：10年国債の利回りが{j10[1]:.2f}%→{j10[0]:.2f}%（{d:+.0f}bp）。日銀の利上げを見込む動きで、銀行には追い風"
+                       + (f"（銀行業 {p(bank)}）" if bank is not None else "") + "、借入の多い不動産"
+                       + (f"（J-REIT {p(rt[1])}）" if rt else "") + "や成長株には逆風です。")
+        else:
+            now.append(f"<b>日本の長期金利は横ばい</b>：10年国債の利回りは{j10[0]:.2f}%（20日で{d:+.0f}bp）。")
+    # 3) 業種の入れ替わり
+    if sec is not None and len(sec) >= 10:
+        top, bot = list(sec.tail(5)[::-1].index), list(sec.head(5).index)
+        tdef = [k for k in top if any(x in k for x in _DEF_SEC)]
+        tcyc = [k for k in top if any(x in k for x in _CYC_SEC)]
+        bcyc = [k for k in bot if any(x in k for x in _CYC_SEC)]
+        bdef = [k for k in bot if any(x in k for x in _DEF_SEC)]
+        if len(tdef) >= 2 and len(bcyc) >= 2:
+            now.append(f"<b>守りの業種へ</b>：景気に左右されにくい業種（{'・'.join(tdef[:3])}）が買われ、景気や金利に敏感な業種（{'・'.join(bcyc[:3])}）が売られています。先行きの不安に備える動きです。")
+        elif len(tcyc) >= 2 and len(bdef) >= 2:
+            now.append(f"<b>攻めの業種へ</b>：景気に敏感な業種（{'・'.join(tcyc[:3])}）が買われ、守りの業種（{'・'.join(bdef[:3])}）が売られています。景気回復を見込む動きです。")
+        else:
+            now.append(f"<b>業種</b>：買われているのは{'・'.join(top[:3])}、売られているのは{'・'.join(bot[:3])}です。")
+    if cu and abs(cu[1]) >= 0.03:
+        now.append(f"<b>銅</b>（世界の工場や建設で使われ、景気の先行きを映す）が20日で{p(cu[1])}。" +
+                   ("世界景気への不安と同じ向きです。" if cu[1] < 0 else "世界景気に強気の見方です。"))
+    if oil and abs(oil[1]) >= 0.08:
+        now.append(f"<b>原油</b>が20日で{p(oil[1])}。" + ("石油・資源株やインフレには上向きの力です。" if oil[1] > 0 else "石油・資源株には逆風、物価の落ち着きには追い風です。"))
+    # 4) 為替・海外
+    fx = mx.get("usdjpy")
+    if fx:
+        c = fx[0] / fx[1] - 1
+        if c >= 0.02:
+            now.append(f"<b>円安が進む</b>：ドル円 {fx[1]:.0f}円→{fx[0]:.0f}円（{p(c)}）。輸出企業の利益に追い風、輸入する企業にはコスト高です。")
+        elif c <= -0.02:
+            now.append(f"<b>円高が進む</b>：ドル円 {fx[1]:.0f}円→{fx[0]:.0f}円（{p(c)}）。輸出企業（自動車・電機など）には逆風です。")
+        else:
+            now.append(f"<b>為替</b>：ドル円は{fx[0]:.0f}円前後（20日で{p(c)}）で大きな変化はありません。")
+    vx, us = mx.get("vix"), mx.get("us10y")
+    if vx:
+        lv = "高く、米国株の先行きへの不安が強い" if vx[0] >= 25 else ("やや高い" if vx[0] >= 20 else "落ち着いている")
+        now.append(f"<b>米国の不安指数VIX</b>は{vx[0]:.1f}（20日前 {vx[1]:.1f}）で{lv}状態です。"
+                   + (f"米10年金利は{us[0]:.2f}%（20日で{(us[0] - us[1]) * 100:+.0f}bp）。" if us else ""))
+    # 5) 需給（投資家・信用）
+    w = mx.get("inv")
+    if w is not None:
+        last = w.iloc[-1]
+        def rk(k):
+            v = float(last[f"{k}_net4"]); return v, float((w[f"{k}_net4"].dropna() < v).mean())
+        fv, fr = rk("frgn"); tv_, tr = rk("trst"); iv, ir = rk("ind")
+        txt = (f"<b>投資家</b>：海外投資家は4週で{'買い越し' if fv > 0 else '売り越し'}（{fv * 100:+.2f}%"
+               + ("・過去で下位1割の売り" if fr <= 0.1 else ("・過去で上位1割の買い" if fr >= 0.9 else "")) + "）。")
+        if fv < 0:
+            txt += "日本株の売買の大半を占める海外勢が売っている間は、大型株が上がりにくくなります。"
+        if tv_ > 0 and tr >= 0.8:
+            txt += f"一方、信託銀行（年金など）は買い越し（{tv_ * 100:+.2f}%）で、下がったところを買い支えています。"
+        if iv > 0 and fv < 0:
+            txt += "個人は買い越しで、海外勢の売りを個人が受け止める形です。"
+        now.append(txt)
+    mg = mx.get("mg")
+    if mg is not None and mg >= 0.05:
+        now.append(f"<b>信用買い残</b>が4週で{p(mg)}と急増。借りたお金で買った人が多く、下げたときに売りが重なりやすい状態です。")
+    # 研究のルールにとっての意味
+    br, br5 = mx.get("br"), mx.get("br5")
+    weak = (br is not None and br < 0.35) or (vx and vx[0] >= 25) or (st and st[1] <= -0.05)
+    strong = br is not None and br > 0.65 and st and st[1] > 0.02
+    if br is not None:
+        trend = "" if br5 is None else ("（5日前より改善）" if br > br5 + 0.03 else ("（5日前より悪化）" if br < br5 - 0.03 else "（5日前とほぼ同じ）"))
+        mean.append(f"上昇トレンドにある銘柄は全体の{br * 100:.0f}%{trend}。")
+    if weak:
+        mean.append("<b>押し目買い（研究①②）</b>の条件に当てはまる銘柄が増えやすい局面です。過去5年は急落のあとに戻る形で勝ってきましたが、下げが続くと損切りが重なるので、同じ業種に偏らないことが大事です（今日のおすすめは研究①②③を合わせて同じ業種2銘柄まで）。"
+                    "<b>上昇の勢い（研究③）</b>は、高値を更新した銘柄が崩れやすい局面です。")
+    elif strong:
+        mean.append("<b>上昇の勢い（研究③）</b>が効きやすい局面です。押し目買い（研究①②）は当てはまる銘柄が少なくなります。")
+    else:
+        mean.append("方向感がない局面です。研究①②③とも、過去の平均損益が高く、値動きが荒すぎない銘柄だけに絞っています（今日のおすすめはこの条件で選んでいます）。")
+    if sec is not None and len(sec) >= 10:
+        bot = list(sec.head(3).index)
+        mean.append(f"売られている業種（{'・'.join(bot)}）の銘柄は押し目買いの候補に出やすい一方、売られた理由（上の金利・景気の動き）が続く間は戻りが遅いことがあります。おすすめの銘柄の業種と、上の『いま起きていること』を見比べてください。")
+    # これからの注目点
+    if w is not None:
+        watch.append("海外投資家の売買（JPXが毎週木曜ごろ公表）：売り越しが止まって買い越しに変われば、大型株が戻りやすくなる合図です。")
+    if vx and vx[0] >= 20:
+        watch.append(f"VIX（いま{vx[0]:.1f}）が20を下回るか：海外の不安が和らぐ合図です。")
+    if j10:
+        watch.append(f"日本の長期金利（いま{j10[0]:.2f}%）の向き：上がれば銀行に追い風・不動産に逆風、下がればその逆です。")
+    if fx:
+        watch.append(f"ドル円（いま{fx[0]:.0f}円）：大きく円高に振れると輸出株が売られやすくなります。")
+    return now, mean, watch
+
+
+def _market_note(last_date):
+    """研究担当がニュースを調べて書いた背景（rules/market_note.json）。7日を過ぎた古いものは出さない"""
+    from html import escape
+    n = _read_part(MARKET_NOTE)
+    if not n:
+        return ""
+    try:
+        if (pd.Timestamp(last_date) - pd.Timestamp(n["date"])).days > 7:
+            return ""
+    except Exception:
+        return ""
+    def src(item):
+        return "".join(f" <a class='mk-src' href='{escape(u, quote=True)}' target='_blank' rel='noopener'>{escape(t)}</a>"
+                       for t, u in item.get("src", []) if str(u).startswith("https://"))
+    items = "".join(f"<li>{escape(i['text'])}{src(i)}</li>" for i in n.get("items", []))
+    watch = "".join(f"<li>{escape(x)}</li>" for x in n.get("watch", []))
+    return (f"<h4>ニュースの背景（{escape(str(n['date']))}・研究担当がニュースを調べてまとめたもの）</h4><ul>{items}</ul>"
+            + (f"<h4>予定されている出来事</h4><ul>{watch}</ul>" if watch else ""))
+
+
+def market_html(q, last_date):
+    """市場の状況（研究①の欄だけが作る）：読み方のまとめ・地合い・業種の資金の流れ・株以外の資産・信用買い残・投資家・海外市場"""
+    from html import escape
+    mx = _mk_metrics(q, last_date)
+    cards = []
+    try:   # 読み方のまとめ（数字から決まった規則で作る＋研究担当のニュースの背景）
+        now, mean, watch = _mk_story(mx)
+        cards.append("<div class='mk-card mk-wide mk-sum'><h3>いまの市場の読み方（まとめ）</h3>"
+                     "<div class='mk-note' style='margin:0'>下のカードの数字を合わせて読むと、いまの市場はこうなっています（データから自動で作成）。</div>"
+                     f"<h4>いま起きていること</h4><ul>{''.join(f'<li>{x}</li>' for x in now)}</ul>"
+                     + _market_note(last_date) +
+                     f"<h4>研究のルールにとっての意味</h4><ul>{''.join(f'<li>{x}</li>' for x in mean)}</ul>"
+                     + (f"<h4>これからの注目点</h4><ul>{''.join(f'<li>{x}</li>' for x in watch)}</ul>" if watch else "") +
+                     "<div class='mk-note'>過去のデータから機械的にまとめたもので、先行きを約束するものではありません。投資助言ではありません。</div></div>")
+    except Exception as e:
+        print("市場のまとめの作成に失敗:", e)
+    if mx.get("br") is not None:   # 地合い：25日線より上の銘柄の割合
+        v, v5 = mx["br"], mx.get("br5")
         tag = ("bad", "弱い") if v < 0.35 else (("good", "強い") if v > 0.65 else ("mid", "ふつう"))
         cards.append("<div class='mk-card'><h3>地合い（相場全体の強さ）</h3>"
                      f"<div><span class='mk-big'>{v * 100:.0f}%</span><span class='mk-tag {tag[0]}'>{tag[1]}</span></div>"
                      f"<div class='mk-note'>25日移動平均より上にある銘柄の割合"
                      + (f"（5営業日前 {v5 * 100:.0f}%）" if v5 is not None else "") +
                      "。35%未満は売られている銘柄が多い状態、65%超は買われている状態。</div></div>")
-    except Exception:
-        pass
-    try:   # 業種の資金の流れ：売買代金で重みをつけた20日騰落
-        tt = t.dropna(subset=["ret20", "tv20"])
-        tt = tt[tt["sector"] != "不明"]
-        g = tt.groupby("sector").apply(lambda x: np.average(x["ret20"], weights=x["tv20"]), include_groups=False).sort_values()
+    g = mx.get("sec")
+    if g is not None and len(g):   # 業種の資金の流れ：売買代金で重みをつけた20日騰落
         top, bot = g.tail(5)[::-1], g.head(5)
         m = max(abs(g.max()), abs(g.min()), 0.01)
         def rows(ser, col):
@@ -3217,21 +3422,42 @@ def market_html(q, last_date):
                      "<div class='mk-note' style='margin:0 0 4px'>買われている業種</div>" + rows(top, "var(--pos)") +
                      "<div class='mk-note' style='margin:8px 0 4px'>売られている業種</div>" + rows(bot, "var(--neg)") +
                      "<div class='mk-note'>売買代金の大きい銘柄ほど重く数えた騰落率。</div></div>")
-    except Exception as e:
-        print("業種の流れの計算に失敗:", e)
-    try:   # 信用買い残（個人投資家の買いの勢い）
-        if "mkt_mg_chg4" in q.columns:
-            s = q.groupby("date")["mkt_mg_chg4"].first().sort_index().dropna()
-            v = float(s.iloc[-1])
-            cards.append("<div class='mk-card'><h3>信用買い残（個人の買い越しの勢い）</h3>"
-                         f"<div><span class='mk-big'>{v * 100:+.1f}%</span><span class='mk-tag {('bad' if v > 0.05 else ('good' if v < 0 else 'mid'))}'>{('急増' if v > 0.05 else ('減少' if v < 0 else '横ばい'))}・4週間</span></div>"
-                         "<div class='mk-note'>信用取引で買っている残高の変化（売買代金5億円以上の銘柄の中央値）。"
-                         "大きく増えたあとは、下げたときに売りが出やすくなります。</div></div>")
-    except Exception:
-        pass
-    try:   # 投資家の売買（投資部門別売買状況・週次）
-        w = investor_weekly()
-        if w is not None and len(w) > 10:
+    av = [mx["a_" + k] for k, _, _ in _ASSETS if ("a_" + k) in mx]
+    if av:   # 株以外の資産の流れ（東証のETFの値動き＝その資産にお金が入っているか出ているか）
+        m = max(max(abs(x[1]) for x in av), 0.01)
+        def arow(nm, v20, v5):
+            w_ = max(3, min(50, abs(v20) / m * 50))
+            col = "var(--pos)" if v20 > 0 else "var(--neg)"
+            left = 50 if v20 >= 0 else 50 - w_
+            return (f"<div class='mk-row' style='grid-template-columns:8.6em 1fr 4.2em 3.9em'><span>{escape(nm)}</span>"
+                    f"<span class='mk-bar'><i style='left:{left:.0f}%;width:{w_:.0f}%;background:{col}'></i><b class='mk-mid'></b></span>"
+                    f"<span class='r'>{v20 * 100:+.1f}%</span><span class='r mk-sub'>{v5 * 100:+.1f}%</span></div>")
+        rates = []
+        for k, nm in (("jgb10y", "日本10年金利"), ("jgb2y", "日本2年金利"), ("us10y", "米国10年金利")):
+            if mx.get(k):
+                v, v0, _ = mx[k]
+                rates.append(f"<div class='mk-row' style='grid-template-columns:8.6em 1fr 4.2em'><span>{nm}</span><span>{v:.2f}%</span>"
+                             f"<span class='r {('up' if v > v0 else 'dn')}'>{(v - v0) * 100:+.0f}bp</span></div>")
+        if mx.get("usdjpy"):
+            v, v0, _ = mx["usdjpy"]
+            rates.append(f"<div class='mk-row' style='grid-template-columns:8.6em 1fr 4.2em'><span>ドル円</span><span>{v:.1f}円</span>"
+                         f"<span class='r'>{(v / v0 - 1) * 100:+.1f}%</span></div>")
+        cards.append("<div class='mk-card'><h3>株以外の資産の流れ</h3>"
+                     "<div class='mk-row mk-sub' style='grid-template-columns:8.6em 1fr 4.2em 3.9em;margin-bottom:2px'><span></span><span></span><span class='r'>20日</span><span class='r'>5日</span></div>"
+                     + "".join(arow(*x) for x in av) +
+                     ("<div class='mk-note' style='margin:10px 0 4px'>金利・為替（20日間の変化）</div>" + "".join(rates) if rates else "") +
+                     "<div class='mk-note'>東証に上場している各資産のETFの値動き（上がっている＝お金が入っている）。"
+                     "株が下がって金・債券が上がると『安全な資産へ逃げる』動き、その逆は『リスクを取る』動き。"
+                     "債券の値段は金利と逆に動きます（金利が下がると債券は値上がり）。金利は財務省・米FRB公表、1bp＝0.01%。</div></div>")
+    if mx.get("mg") is not None:   # 信用買い残（個人投資家の買いの勢い）
+        v = mx["mg"]
+        cards.append("<div class='mk-card'><h3>信用買い残（個人の買い越しの勢い）</h3>"
+                     f"<div><span class='mk-big'>{v * 100:+.1f}%</span><span class='mk-tag {('bad' if v > 0.05 else ('good' if v < 0 else 'mid'))}'>{('急増' if v > 0.05 else ('減少' if v < 0 else '横ばい'))}・4週間</span></div>"
+                     "<div class='mk-note'>信用取引で買っている残高の変化（売買代金5億円以上の銘柄の中央値）。"
+                     "大きく増えたあとは、下げたときに売りが出やすくなります。</div></div>")
+    w = mx.get("inv")
+    if w is not None:   # 投資家の売買（投資部門別売買状況・週次）
+        try:
             last = w.iloc[-1]
             m = max(abs(float(w[f"{k}_net4"].dropna().quantile(q_))) for k, _, _ in INV_COLS for q_ in (0.05, 0.95)) or 0.01
             rows = []
@@ -3247,8 +3473,8 @@ def market_html(q, last_date):
             cards.append("<div class='mk-card'><h3>投資家の売買（直近4週の買い越し）</h3>" + "".join(rows) +
                          f"<div class='mk-note'>東証プライムの投資部門別売買状況（JPX・週次、{pd.Timestamp(last['EnDate']).date()}までの週、"
                          f"{pd.Timestamp(last['PubDate']).date()}公表）。買い越し額÷売買代金合計。プラス＝買い越し。</div></div>")
-    except Exception as e:
-        print("投資家の売買の欄の作成に失敗:", e)
+        except Exception as e:
+            print("投資家の売買の欄の作成に失敗:", e)
     panel, warn = overseas_panel(compact=True)
     cards.append("<div class='mk-card'><h3>海外市場（日本の朝の時点の直近終値）</h3>" + panel +
                  ("<div class='mk-note' style='color:var(--warn)'><b>注意</b>：" + "。".join(escape(w) for w in warn) + "。</div>" if warn else "") +

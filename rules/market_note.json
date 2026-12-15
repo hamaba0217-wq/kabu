@@ -1,0 +1,13 @@
+{
+ "説明": "トップページ『市場の状況』のニュースの背景。研究担当（担当3）が平日の朝にニュースを調べて更新する。date から7日を過ぎると表示されない。text は自分の言葉で短く要約（記事の文章を写さない）。src は [見出し, https のURL]。",
+ "date": "2026-12-15",
+ "items": [
+  {"text": "12月4日、米OpenAIの売上に関する報道をきっかけにAI・半導体株への期待がしぼみ、日経平均は1日で1,665円下げた。AI関連で上がってきた銘柄（電線・半導体・素材）ほど大きく売られた。",
+   "src": [["OANDA（12/4）", "https://www.oanda.jp/lab-education/market_news/20261204_nikkei_60000_drop/"]]},
+  {"text": "12月11日以降、米国でAIデータセンターへの資金の出し手が慎重になるとの不安と、米国の利上げ観測が重なり、東京やアジアの株が売られた。",
+   "src": [["Finimize", "https://finimize.com/content/nikkei-slips-as-ai-doubts-weigh-on-chip-stocks"], ["Bifu", "https://www.bifu.co/news/detail/us-ai-funding-fears-trigger-tokyo-sell-off"], ["Finscans（12/15）", "https://finscans.com/news/2026/12/15/asian-markets-slide-as-kospi-drops-375-on-ai-and-fed-rate"]]},
+  {"text": "日本の長期金利が下がり、銀行株が大きく売られている。今週は日銀の金融政策決定会合があり、利上げを予想する見方が多い。",
+   "src": [["日本経済新聞", "https://www.nikkei.com/article/DGXZQOFL150QZTV11C26A2000000/"], ["財経新聞（12/14）", "https://www.zaikei.co.jp/article/20261214/882244.html"], ["財経新聞（12/15）", "https://www.zaikei.co.jp/article/20261215/882359.html"]]}
+ ],
+ "watch": ["今週の日銀の金融政策決定会合（利上げの有無と、今後の利上げペースの説明）", "米国のAI関連企業の資金調達・決算のニュース（AI・半導体株の方向を左右）", "米国の利上げ観測（米10年金利とVIX）"]
+}
