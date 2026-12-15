@@ -1,0 +1,57 @@
+name: Rule Lab momo (研究③ 上昇の勢い)
+# 2026-12-15 利用者の依頼：押し目買い（研究①②）と別に、上がっている株が一気に跳ねるのを狙うルールを探す。
+# 同じ rule_lab.py を RULE_LAB_PROFILE=momo で動かす（上昇トレンドの銘柄だけ・10営業日以内に+15%で利確・-7%で損切り。結果は rules/momo/・docs/momo.html）
+on:
+  schedule:
+    - cron: '32 * * * *'   # 毎時（研究①②とずらす）
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['rules/momo/seeds.json', '.github/workflows/rule_lab_momo.yml']
+permissions:
+  contents: write
+concurrency:
+  group: rule-lab-momo
+  cancel-in-progress: false
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      # 株価キャッシュは研究①（rule_lab.yml）が保存したものを読むだけ
+      - uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: rule-lab-data-${{ github.run_id }}
+          restore-keys: rule-lab-data-
+      - name: データ取得（差分）
+        run: python -u fetch_data.py
+        env:
+          JQUANTS_API_KEY: ${{ secrets.JQUANTS_API_KEY }}
+          FETCH_MINUTES: '60'
+      - name: スワップを広げる（メモリ不足での打ち切り対策）
+        run: |
+          sudo swapoff -a || true
+          sudo rm -f /mnt/swapfile /swapfile || true
+          sudo fallocate -l 16G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -h
+      - name: ルール探索（研究③）
+        run: |
+          git config user.name "rule-lab-momo-bot"
+          git config user.email "rule-lab-momo-bot@users.noreply.github.com"
+          python -u rule_lab.py --no-fetch --push
+        env:
+          RULE_LAB_PROFILE: momo
+          RULE_LAB_BATCH: '1000'

@@ -59,7 +59,7 @@ assert _ix.count(R.SIG_START) == 1 and 'href="rules.html"' in _ix, "トップペ
 R.robustness_report(q, [["ret20", "<=", -0.1], ["hammer5", ">=", 1]], edges, base, path=os.path.join(tmp, "rb.md"))
 print(open(os.path.join(tmp, "rb.md"), encoding="utf-8").read()[:600])
 # 担当2(113周目)：keep_rows で行を除外した後も、点検欄の「買う日をずらしたとき」が除外前と同じになること
-_rbc = [["ret20", "<=", -0.1]]
+_rbc = [["ret5", ">=", 0.05]] if R.PROFILE == "momo" else [["ret20", "<=", -0.1]]   # 研究③は上昇中の銘柄だけなので押し目の条件では0件になる
 R.robustness_report(q, _rbc, edges, base, path=os.path.join(tmp, "rb_full.md"))
 _q2 = q.copy()
 _q2.loc[_q2.index % 3 == 0, "tv20"] = 0.0       # 3行に1行を流動性不足にして除外させる

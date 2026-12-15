@@ -200,7 +200,8 @@ def assemble(parts, warn=None):
     made = dt.datetime.now(jst)
     dd = min(p["data_date"] for p in parts)
     ld = dt.date.fromisoformat(dd)
-    subject = f"今日の注目株（研究①・②）{ld:%m/%d}終値まで｜株ルール研究"
+    nums = "".join(c for p in parts for c in p["lab"][2:3])
+    subject = f"今日の注目株（研究{'・'.join(nums) or '①・②'}）{ld:%m/%d}終値まで｜株ルール研究"
     warn_html = ""
     if warn:
         warn_html = (f'<tr><td style="padding:10px 16px;background:#fff7ed;font-size:13px;color:#9a3412;border-top:1px solid {LINE}">'
@@ -208,7 +209,7 @@ def assemble(parts, warn=None):
                      "。こうした日は、今朝の始値が大きく動くことがあります。</td></tr>")
     secs, texts = [], []
     for k, p in enumerate(parts):
-        col = "#1d4ed8" if k == 0 else "#7c3aed"
+        col = "#7c3aed" if "②" in p["lab"] else ("#0f766e" if "③" in p["lab"] else "#1d4ed8")
         secs.append(
             f'<tr><td style="padding:12px 16px;background:{col};color:#fff">'
             f'<div style="font-size:16px;font-weight:700">{escape(p["lab"])}の注目株</div>'

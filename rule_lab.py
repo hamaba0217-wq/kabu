@@ -58,20 +58,29 @@ if PROFILE == "short":
     SL = 0.05          # 損切り = -5%（利用者：リスクは損切りラインで抑える。水準は研究②で見直す）
     RDIR = os.path.join("rules", "short")
     RULES_HTML = os.path.join("docs", "short.html")
+elif PROFILE == "momo":
+    # 2026-12-15 利用者の依頼：研究③（上昇の勢い）。「ナンピン（押し目買い）系だけでなく、上がっているところで一気に跳ねる株も研究して。
+    # 売買ルールは+10%で売る・-5%で売るに縛られなくてよい。20%なども含め、なるべく早く勝てる株探し」。
+    # 上昇トレンドの銘柄だけを対象に、勝率ではなく1回あたりの平均損益で比べる（passes 参照）。利確・損切り・日数は初期値で、担当が見直す
+    HOLD = int(os.environ.get("RULE_LAB_HOLD", "10"))      # 約2週間（営業日）
+    TP = float(os.environ.get("RULE_LAB_TP", "0.15"))       # 勝ち = +15%（一気に跳ねる分を取る）
+    SL = float(os.environ.get("RULE_LAB_SL", "0.07"))       # 損切り = -7%
+    RDIR = os.path.join("rules", "momo")
+    RULES_HTML = os.path.join("docs", "momo.html")
 else:
     RDIR = "rules"
     SL = None          # 研究①は損切りなし（利用者指定の定義のまま）
 STATE = os.path.join(RDIR, "state.json")
 RULES_MD = os.path.join(RDIR, "RULES.md")
-LAB = "研究②（短期）" if PROFILE == "short" else "研究①（1か月）"
+LAB = {"short": "研究②（短期）", "momo": "研究③（上昇の勢い）"}.get(PROFILE, "研究①（1か月）")
 TPT = f"+{TP * 100:g}%"                                  # 画面の表記 "+10%" / "+5%"
-PERIOD = "1週間" if PROFILE == "short" else "1か月"
+PERIOD = {"short": "1週間", "momo": f"{HOLD // 5}週間"}.get(PROFILE, "1か月")
 
 # 2026-12-15 戦略レビュー（利用者「最近負けばっか」）。推奨の選び方だけを直す（勝ちの定義・採用基準 passes() は変えない）。
 # 手元8か月の実データ：20日ボラが高いほど「勝率」は上がるが平均損益は下がり、負けたときの損が大きい
 #  （研究①の押し目：ボラ2%以下 勝率29%・平均+1.7%・下位10% -7.7% ／ 5%超 勝率54%・平均-1.4%・下位10% -22.6%。
 #    研究②：ボラ4%超 勝率42%・平均-1.2%）。勝率だけで並べると値動きの荒い銘柄に偏るため、平均損益の高い順に並べ、荒すぎる銘柄を外す。
-PICK_PNL_MIN = 0.01 if PROFILE == "short" else 0.02   # 推奨に使うルールの過去の平均損益の下限
+PICK_PNL_MIN = 0.02 if PROFILE == "main" else 0.01   # 推奨に使うルールの過去の平均損益の下限
 PICK_VOL_MAX = 0.04                                    # 20日ボラ（日々の値動きの大きさ）がこれを超える銘柄は推奨しない
 PICK_VOL_MIN = 0.008                                   # 値動きがほぼない銘柄（買収提案などで株価が固定）は推奨しない
 LIVE_CSV = os.path.join(RDIR, "live_picks.csv")        # 実際に推奨した銘柄の記録（実戦成績の計算・保有期間中の重複推奨よけ）
@@ -2209,6 +2218,8 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
 BASE = [["tv20", ">=", 5e8], ["close", ">=", 200]]   # 流動性（既存 config と同じ水準）
 if PROFILE == "short":   # 研究②は最低限のリスク除外を必ず付ける（利用者指定 2026-12-03）
     BASE = BASE + [["safe2", ">=", 1]]
+elif PROFILE == "momo":  # 研究③は上昇トレンド（20日で+5%以上・25日線の上）の銘柄だけ。リスク除外も付ける
+    BASE = BASE + [["safe2", ">=", 1], ["ret20", ">=", 0.05], ["dev25", ">=", 0]]
 
 GRID = {
     "ret1":      [(">=", 0.03), (">=", 0.05), (">=", 0.08), ("<=", -0.03), ("<=", -0.05)],
@@ -2920,6 +2931,11 @@ def passes(res, champ):
         return False
     if any(s["pnl"] is None or s["pnl"] <= 0 for s in sp):
         return False
+    if PROFILE == "momo":   # 研究③（利用者「なるべく早く勝てる」）：勝率ではなく1回あたりの平均損益で比べる（保有日数は短く固定）
+        if res["pnl"] < (champ.get("pnl") or -1) + 0.002:
+            return False
+        csp = [x.get("pnl") for x in champ.get("splits", []) if x.get("pnl") is not None]
+        return min(x["pnl"] for x in sp) > (min(csp) if csp else -1)
     if res["win"] < champ["win"] + 0.01:
         return False
     if min(s["win"] for s in sp) <= min(s["win"] for s in champ["splits"]):
@@ -2983,9 +2999,10 @@ def today_signals(q, conds, last_date, limit=30):
 
 
 # トップページ（docs/index.html）に載せる「勝率がいちばん高いルールに当てはまる銘柄」の欄
-SIG_HTML = os.path.join("docs", "_short_signals.html" if PROFILE == "short" else "_rule_signals.html")   # 欄だけのHTML（web_report.py もこれを読み込む）
+SIG_HTML = os.path.join("docs", {"short": "_short_signals.html", "momo": "_momo_signals.html"}.get(PROFILE, "_rule_signals.html"))   # 欄だけのHTML（web_report.py もこれを読み込む）
 INDEX_HTML = os.path.join("docs", "index.html")
-SIG_START, SIG_END = (("<!--SHORT_SIGNALS_START-->", "<!--SHORT_SIGNALS_END-->") if PROFILE == "short"
+_MK = {"short": "SHORT", "momo": "MOMO"}.get(PROFILE, "RULE")
+SIG_START, SIG_END = ((f"<!--{_MK}_SIGNALS_START-->", f"<!--{_MK}_SIGNALS_END-->") if PROFILE != "main"
                       else ("<!--RULE_SIGNALS_START-->", "<!--RULE_SIGNALS_END-->"))
 # 2026-12-01 担当1：トップの欄の下書き。毎時のルール探索が作っておき、朝8時・16時の top_page.yml はこれを貼るだけにする
 # （top_page.yml で5年分の特徴量を作り直すと、メモリ16GBの限界近く（山 約12GB）で runner が止まるため）
@@ -3054,10 +3071,10 @@ def _chart(q, code, close):
         return f"<div class='chart-none'>チャートを作れませんでした（{e}）</div>"
 
 
-PICKS_START, PICKS_END = (("<!--SHORT_PICKS_START-->", "<!--SHORT_PICKS_END-->") if PROFILE == "short"
+PICKS_START, PICKS_END = ((f"<!--{_MK}_PICKS_START-->", f"<!--{_MK}_PICKS_END-->") if PROFILE != "main"
                           else ("<!--RULE_PICKS_START-->", "<!--RULE_PICKS_END-->"))
 MARKET_START, MARKET_END = "<!--MARKET_START-->", "<!--MARKET_END-->"
-LAB_COLOR = "#7C3AED" if PROFILE == "short" else "#2563EB"   # 白文字とのコントラスト 5:1 以上
+LAB_COLOR = {"short": "#7C3AED", "momo": "#0F766E"}.get(PROFILE, "#2563EB")   # 白文字とのコントラスト 5:1 以上
 GOAL = (f"{HOLD}営業日（約{PERIOD}）以内に{TPT}を狙う・-{SL * 100:g}%で損切り" if SL
         else f"{HOLD}営業日（約{PERIOD}）以内に{TPT}を狙う・届かなければ{HOLD}営業日目に売る")
 
@@ -3161,9 +3178,9 @@ def picks_html(picks, live, q, last_date):
             "<div class='pk-empty'><b>今日は見送り</b>：過去の平均損益が十分で、値動きが荒すぎない銘柄がありませんでした。"
             "無理に買わないのも作戦です。</div>")
     ll = _live_line(live)
-    return (f"{PICKS_START}\n" + (TOP_CSS if PROFILE != "short" else "") +
+    return (f"{PICKS_START}\n" + (TOP_CSS if PROFILE == "main" else "") +
             f"<section class='pk-sec' style='--lab:{LAB_COLOR}'>"
-            + (f"<h2>今日のおすすめ（データ日 {last_date.date()}）</h2>" if PROFILE != "short" else "") +
+            + (f"<h2>今日のおすすめ（データ日 {last_date.date()}）</h2>" if PROFILE == "main" else "") +
             f"<div class='pk-head'><span class='pk-lab'>{escape(LAB)}</span><span class='pk-goal'>{escape(GOAL)}</span></div>"
             + (f"<div class='pk-live'>{escape(ll)}</div>" if ll else "") + body +
             "<div class='note'>過去の平均損益の高い順に最大3銘柄（研究①②を合わせて同じ業種は2銘柄まで）。値動きが荒すぎる銘柄・保有期間中に推奨済みの銘柄は除いています。"
@@ -3249,7 +3266,7 @@ def top_signals_html(state, q, last_date, picks=None):
         print("実戦成績の計算に失敗:", e)
         live = None
     out = [picks_html(picks, live, q, last_date)]
-    if PROFILE != "short":
+    if PROFILE == "main":
         try:
             out.append(market_html(q, last_date))
         except Exception as e:
@@ -3262,9 +3279,10 @@ def select_picks(state, q, last_date):
     """今日のおすすめ（メールと同じ）：平均損益の高い順に最大3銘柄・同じ業種は2銘柄まで・保有期間中に推奨済みの銘柄は除く"""
     picks, per = [], {}
     # 2026-12-15：研究①②を合わせても同じ業種は2銘柄まで・同じ銘柄は片方だけ（12/3〜 は両方でフジクラ・ＪＸ金属を重ねて推奨し、集中した）
-    other = _other_part()
     ex = set(recent_picks(q, last_date))
-    if other and other.get("data_date") == str(last_date.date()):
+    for other in _other_parts():
+        if other.get("data_date") != str(last_date.date()):
+            continue
         for sec in other.get("sectors", []):
             per[sec] = per.get(sec, 0) + 1
         ex |= {str(c) for c in other.get("codes5", [])}
@@ -3359,7 +3377,7 @@ def details_html(state, q, last_date):
         except Exception:
             pass
         body = (("<div class='stat'><b>該当なし</b>。このルールは相場全体が急落した日にだけ銘柄が出ます"
-                 f"（過去5年で約20日）。{prev}</div>") if PROFILE != "short" else
+                 f"（過去5年で約20日）。{prev}</div>") if PROFILE == "main" else
                 f"<div class='stat'><b>該当なし</b>。{prev}</div>")
     note = ("<div class='note'>過去データの統計で、多数のルールを試した中から選んでいるため、実際の勝率は表示より下がる可能性があります。"
             "手数料・税は未考慮。投資助言ではありません。売買の判断と結果責任は利用者にあります。</div></div>")
@@ -3384,8 +3402,10 @@ def splice_top_block(block):
     t = open(INDEX_HTML, encoding="utf-8").read()
     # 2026-12-15：欄は「今日のおすすめ（①・②）→ 市場の状況 → 詳しい一覧（①・②）」の順。
     # 下書きに入っている区切りごとに、ページにあれば差し替え、無ければ決まった場所の後ろに入れる
-    anchors = {"RULE_PICKS": [], "SHORT_PICKS": ["RULE_PICKS"], "MARKET": ["SHORT_PICKS", "RULE_PICKS"],
-               "RULE_SIGNALS": ["MARKET", "SHORT_PICKS", "RULE_PICKS"], "SHORT_SIGNALS": ["RULE_SIGNALS", "MARKET"]}
+    anchors = {"RULE_PICKS": [], "SHORT_PICKS": ["RULE_PICKS"], "MOMO_PICKS": ["SHORT_PICKS", "RULE_PICKS"],
+               "MARKET": ["MOMO_PICKS", "SHORT_PICKS", "RULE_PICKS"],
+               "RULE_SIGNALS": ["MARKET", "MOMO_PICKS", "SHORT_PICKS", "RULE_PICKS"], "SHORT_SIGNALS": ["RULE_SIGNALS", "MARKET"],
+               "MOMO_SIGNALS": ["SHORT_SIGNALS", "RULE_SIGNALS", "MARKET"]}
     secs = re.findall(r"(<!--([A-Z_]+)_START-->.*?<!--\2_END-->)", block, flags=re.S) or [(block, SIG_START[4:-8])]
     for html, name in secs:
         S, E = f"<!--{name}_START-->", f"<!--{name}_END-->"
@@ -3615,9 +3635,12 @@ MAIL_JSON = os.path.join("rules", "mail_top3.json")
 MAIL_PART = os.path.join(RDIR, "mail_part.json")       # この研究の欄（もう一方の研究の欄と合わせてメールにする）
 
 
-def _other_part():
-    """もう一方の研究の今日の欄（GitHub の最新を優先。無ければ手元のファイル）"""
-    f = os.path.join("rules", "mail_part.json") if PROFILE == "short" else os.path.join("rules", "short", "mail_part.json")
+PART_FILES = [os.path.join("rules", "mail_part.json"), os.path.join("rules", "short", "mail_part.json"),
+              os.path.join("rules", "momo", "mail_part.json")]
+
+
+def _read_part(f):
+    """研究の欄（GitHub の最新を優先。無ければ手元のファイル）"""
     try:
         r_ = subprocess.run(["git", "show", "origin/main:" + f.replace(os.sep, "/")], capture_output=True, timeout=60)
         if r_.returncode == 0:
@@ -3630,6 +3653,11 @@ def _other_part():
         return None
 
 
+def _other_parts():
+    """ほかの研究の今日の欄"""
+    return [p_ for p_ in (_read_part(f) for f in PART_FILES if os.path.normpath(f) != os.path.normpath(MAIL_PART)) if p_]
+
+
 def write_mail(state, q, last_date, picks=None):
     """この研究の欄（最大3銘柄）を MAIL_PART に保存し、研究①・②の欄を合わせた1通を rules/mail_top3.* に書く"""
     import mail_report
@@ -3637,7 +3665,8 @@ def write_mail(state, q, last_date, picks=None):
     names = _listed_names()
     if picks is None:
         picks = select_picks(state, q, last_date)
-    desc = (f"{HOLD}営業日（約{PERIOD}）以内に{TPT}を狙う短期売買（-{SL * 100:g}%で損切り）" if PROFILE == "short"
+    desc = (f"上昇中の銘柄が{HOLD}営業日（約{PERIOD}）以内に{TPT}跳ねるのを狙う（-{SL * 100:g}%で損切り）" if PROFILE == "momo" else
+            f"{HOLD}営業日（約{PERIOD}）以内に{TPT}を狙う短期売買（-{SL * 100:g}%で損切り）" if PROFILE == "short"
             else f"{HOLD}営業日（約{PERIOD}）以内に{TPT}を狙う")
     log_picks(picks, names, last_date)
     try:
@@ -3658,7 +3687,7 @@ def write_mail(state, q, last_date, picks=None):
     except Exception:
         pass
     parts = []
-    for f in (os.path.join("rules", "mail_part.json"), os.path.join("rules", "short", "mail_part.json")):
+    for f in PART_FILES:
         p_ = None
         if os.path.normpath(f) != os.path.normpath(MAIL_PART):
             r_ = subprocess.run(["git", "show", "origin/main:" + f.replace(os.sep, "/")], capture_output=True)
@@ -3783,7 +3812,7 @@ def write_outputs(state, q, last_date, top=True):
 混ざる可能性は残ります。手数料・スリッページ・税は未考慮。データの遅延（J-Quantsのプラン）にご注意ください。
 本ページは過去データの統計であり、投資助言ではありません。売買の判断と結果責任は利用者にあります。</div>
 """
-    html = _page(f"{LAB} 勝率改善ルール", "short" if PROFILE == "short" else "rules", body) if _page else f"<!doctype html><meta charset=utf-8><body>{body}"
+    html = _page(f"{LAB} 勝率改善ルール", {"short": "short", "momo": "momo"}.get(PROFILE, "rules"), body) if _page else f"<!doctype html><meta charset=utf-8><body>{body}"
     open(RULES_HTML, "w", encoding="utf-8").write(html)
     try:
         if top:
@@ -4604,7 +4633,7 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
     _write_keep_manual(path, md)
 
 
-ROBUST_HTML = os.path.join("docs", "short_robustness.html" if PROFILE == "short" else "robustness.html")
+ROBUST_HTML = os.path.join("docs", {"short": "short_robustness.html", "momo": "momo_robustness.html"}.get(PROFILE, "robustness.html"))
 
 
 def _md_to_html(text):
@@ -4665,7 +4694,7 @@ def write_robust_html():
                 + body)
     except Exception as e:
         print("点検ページの棒グラフ作成に失敗:", e)
-    html = _page(f"{LAB} 採用ルールの点検", "short" if PROFILE == "short" else "rules", body) if _page else f"<!doctype html><meta charset=utf-8><body>{body}"
+    html = _page(f"{LAB} 採用ルールの点検", {"short": "short", "momo": "momo"}.get(PROFILE, "rules"), body) if _page else f"<!doctype html><meta charset=utf-8><body>{body}"
     os.makedirs("docs", exist_ok=True)
     open(ROBUST_HTML, "w", encoding="utf-8").write(html)
 
