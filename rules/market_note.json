@@ -44,12 +44,40 @@
      "https://www.zaikei.co.jp/article/20261215/882359.html"
     ]
    ]
+  },
+  {
+   "text": "日経平均は12/14にAI関連株の買い戻しで1,118円高と反発したが、12/15は米国株安を受けて半導体・主力株が売られ485円安の5万8,198円で引けた。上げ下げの振れが大きい状態が続いている。",
+   "src": [
+    [
+     "日経平均終値1118円高、AI株反発（日本経済新聞）",
+     "https://nikkei.com/article/DGXZQOUB140F0TU6A211C2000000"
+    ],
+    [
+     "東証終値485円安（共同通信・Yahoo!ニュース）",
+     "https://news.yahoo.co.jp/articles/f78d13a9937234a96473850af44fb2330ac80ad9"
+    ]
+   ]
+  },
+  {
+   "text": "米FRBは12/9に政策金利を0.25%上げて4.00〜4.25%とした（2026年で2回目）。発表直後の米国株の下げはその日のうちに戻した。ドル円は会合前に161円台後半まで円安が進み161円前後、金は1オンス3,800ドル前後、原油（ブレント）は90ドル前後で、株安に大きくは連動していない。",
+   "src": [
+    [
+     "investingLive Americas FX news wrap 9 Dec: Fed hikes, yields fall and stocks recover late",
+     "https://investinglive.com/news/investinglive-americas-fx-news-wrap-9-dec-fed-hikes-yields-fall-and-stocks-recover-late/"
+    ],
+    [
+     "Market Quick Take 10 December 2026（Saxo）",
+     "https://www.home.saxo/en-mena/content/articles/macro/market-quick-take---fomc-makes-few-waves-us-cpi-on-tap---10-december-2026-10122026"
+    ]
+   ]
   }
  ],
  "watch": [
   "今週の日銀の金融政策決定会合（利上げの有無と、今後の利上げペースの説明）",
   "米国のAI関連企業の資金調達・決算のニュース（AI・半導体株の方向を左右）",
-  "米国の利上げ観測（米10年金利とVIX）"
+  "米国の利上げ観測（米10年金利とVIX）",
+  "12/23 米国 11月のPCE物価指数（コア）、12/30ごろ 米FOMC（12月会合）の議事要旨",
+  "年末年始は取引参加者が減り、値動きが荒くなりやすい"
  ],
  "events": [
   {
