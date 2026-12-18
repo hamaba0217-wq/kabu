@@ -25,6 +25,8 @@ FRED = {
     "baa10y": "BAA10Y", "t10y2y": "T10Y2Y",
     # 2026-12-19 担当1：3か月VIX（VIXの期間構造用）・原油の変動率指数・金の変動率指数（CBOE、FRED で公開）
     "vix3m": "VXVCLS", "ovx": "OVXCLS", "gvz": "GVZCLS",
+    # 2026-12-19 担当1：ビットコイン（Coinbase・ドル建て）。土日も値があるので rule_lab 側で別に計算して日付を合わせる
+    "btc": "CBBTCUSD",
 }
 MOF_URLS = ["https://www.mof.go.jp/jgbs/reference/interest_rate/data/jgbcm_all.csv",
             "https://www.mof.go.jp/jgbs/reference/interest_rate/jgbcm.csv"]

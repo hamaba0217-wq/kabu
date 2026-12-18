@@ -312,6 +312,11 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
         m = None
     if m is not None and len(m):
         _sp_raw = m["sp500"].sort_index().dropna() if "sp500" in m.columns else pd.Series(dtype=float)
+        # 担当1 2026-12-19：ビットコインは土日・祝日も値があるため、ほかの指標の「n日前」がずれないよう外して別に計算する
+        _btc = m["btc"].dropna().sort_index() if "btc" in m.columns else pd.Series(dtype=float)
+        if "btc" in m.columns:
+            m = m.drop(columns=["btc"])
+            m = m[m.notna().any(axis=1)]
         m = m.sort_index().ffill()
         for col in ("vix", "us10y", "usdjpy", "wti", "sp500", "nasdaq", "jgb10y", "jgb2y", "baa10y", "t10y2y", "vix3m", "ovx", "gvz"):
             if col not in m.columns:            # 取得できなかった指標は空欄（その要因の条件は該当なしになる）
@@ -402,6 +407,15 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
         x["vix_ts_pk10"] = _ts - _ts.rolling(10, min_periods=7).max()
         x["ovx_rel60"] = m["ovx"] / m["ovx"].rolling(60, min_periods=40).mean()
         x["gvz_rel60"] = m["gvz"] / m["gvz"].rolling(60, min_periods=40).mean()
+        # 仮説(2026-12-19 担当1 19周目・投資家心理)：個人の投機的なリスク選好＝ビットコインの4週騰落と12週高値からの下げ。
+        # 暗号資産の急落は個人の損失・追証と重なりやすく、グロース・小型株の投げと同時に起きる。暦日で計算し日本の日付に合わせる（前日まで）
+        if len(_btc) > 100:
+            _bd = _btc.asfreq("D").ffill()
+            _bf = pd.DataFrame({"btc_ret20": _bd.pct_change(28), "btc_dd60": _bd / _bd.rolling(84, min_periods=60).max() - 1})
+            _bf = _bf.reindex(_bf.index.union(x.index)).ffill().reindex(x.index)
+            x["btc_ret20"], x["btc_dd60"] = _bf["btc_ret20"], _bf["btc_dd60"]
+        else:
+            x["btc_ret20"] = x["btc_dd60"] = np.nan
         x["jgb10y_lv"] = m["jgb10y"]   # 担当1 2026-12-18：株式の益回り−国債金利の計算用（GRIDには入れない）
         # 日付 t には「t より前の日付」の値を使う
         x.index = x.index + pd.Timedelta(days=1)
@@ -2600,7 +2614,7 @@ GRID = {
     "baa_pk60": [(">=", -0.03), ("<=", -0.3)], "t10y2y": [("<=", 0.0), (">=", 0.6)],
     "t10y2y_chg60": [(">=", 0.3), ("<=", -0.3)],
     "vix_ts": [(">=", 1.0), (">=", 0.95), ("<=", 0.85)], "vix_ts_pk10": [("<=", -0.1), ("<=", -0.15), (">=", -0.01)],
-    "ovx_rel60": [(">=", 1.3), ("<=", 0.8)], "gvz_rel60": [(">=", 1.25), ("<=", 0.85)],
+    "ovx_rel60": [(">=", 1.3), ("<=", 0.8)], "btc_ret20": [("<=", -0.2), ("<=", -0.1), (">=", 0.15)], "btc_dd60": [("<=", -0.3), ("<=", -0.2), (">=", -0.03)], "gvz_rel60": [(">=", 1.25), ("<=", 0.85)],
     "vix_pk20":  [(">=", 0.95), ("<=", 0.8), ("<=", 0.65)],
     "usdjpy_ret1": [(">=", 0.007), ("<=", -0.007)],
     # 仮説(2026-11-21 22回目3周目)：売上高の前年同期比
@@ -3013,6 +3027,7 @@ LABEL = {
     "baa_pk60": "米国の社債の上乗せ金利−60日最大(%pt・前日。0=不安の山)", "t10y2y": "米国の長短金利差(10年−2年・%pt・前日)",
     "t10y2y_chg60": "米国の長短金利差の60日変化(%pt・前日)",
     "vix_ts": "VIXの期間構造(VIX/3か月VIX・前日。1以上=目先のパニック)", "vix_ts_pk10": "VIXの期間構造−10日最大(前日。マイナス=パニックの山越え)",
+    "btc_ret20": "ビットコインの4週騰落(前日)", "btc_dd60": "ビットコインの12週高値からの下落(前日)",
     "ovx_rel60": "原油の変動率指数(OVX)の60日平均比(前日)", "gvz_rel60": "金の変動率指数(GVZ)の60日平均比(前日)",
     "ret1": "前日比", "ret5": "5日騰落", "ret20": "20日騰落", "ret60": "60日騰落",
     "nt_vol60": "日経225−TOPIX(ETF)の日次騰落差の60日標準偏差(NTの開きの大きさ)",
