@@ -99,6 +99,34 @@ def main():
                 print(f"investor {len(inv)}行 公表日 〜{inv['PubDate'].max()}")
         except (Exception, SystemExit) as e:
             print("investor error", e)
+        # 担当2(2026-12-19)：業種別の空売り比率（J-Quants の公式データ・日次・33業種＋全体9999）。業種を指定すると
+        # 全期間が1回で取れるので、34回の呼び出しでまとめて取り直す（前営業日まで取得済みなら飛ばす）。失敗しても止めない
+        try:
+            _sr = cache.load("short_ratio")
+            _need = _sr is None or len(_sr) == 0 or \
+                pd.Timestamp(_sr["date"].max()) < pd.Timestamp(dt.datetime.now(JST).date()) - pd.offsets.BDay(1)
+            if _need:
+                _codes = ["0050", "1050", "2050", "3050", "3100", "3150", "3200", "3250", "3300", "3350", "3400",
+                          "3450", "3500", "3550", "3600", "3650", "3700", "3750", "3800", "4050", "5050", "5100",
+                          "5150", "5200", "5250", "6050", "6100", "7050", "7100", "7150", "7200", "8050", "9050", "9999"]
+                _f = START.strftime("%Y%m%d")
+                _t = dt.datetime.now(JST).strftime("%Y%m%d")
+                _fr = []
+                for _c in _codes:
+                    try:
+                        _r = jq.cli.get_mkt_short_ratio(sector_33_code=_c, from_yyyymmdd=_f, to_yyyymmdd=_t)
+                        if _r is not None and len(_r):
+                            _fr.append(_r)
+                    except Exception as e:
+                        print("short_ratio", _c, "error", e)
+                    time.sleep(1.1)
+                if _fr:
+                    _n = jq._normalize_short_ratio(pd.concat(_fr, ignore_index=True))
+                    _n = _n.dropna(subset=["short_ratio"]).drop_duplicates(["sector33", "date"]).reset_index(drop=True)
+                    cache.save("short_ratio", _n)
+                    print(f"short_ratio {len(_n)}行 {_n['sector33'].nunique()}業種 〜{_n['date'].max().date()}")
+        except (Exception, SystemExit) as e:
+            print("short_ratio error", e)
     try:
         if cache.load("listed") is None or ok_q:
             jq.listed(use_cache=True)
