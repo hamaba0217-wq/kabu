@@ -73,6 +73,10 @@ R.robustness_report(_q2, _rbc, edges, base, path=_rbm)
 _kept = [l for l in open(_rbm, encoding="utf-8").read().split("\n") if l.startswith("| 2営業日後")]
 assert _kept and not _kept[0].startswith("| 2営業日後 | 0 |"), f"行の除外後に買う日をずらした集計が0件: {_kept}"
 print("行の除外後の点検欄:", _kept[0])
+if R.PROFILE == "momo":   # 担当2 12/19：研究③の利確×損切り×日数の比較欄（行の除外後も low を使えること）
+    _rbt = open(_rbm, encoding="utf-8").read()
+    assert "利確×損切り×日数の比較" in _rbt and "比較に失敗" not in _rbt, "研究③の利確×損切り×日数の比較欄が出ていない"
+    print("研究③の出口比較:", [l for l in _rbt.split("\n") if l.startswith("- 1日あたりの上位")][:1])
 R._FULL_PX = None
 missing = [f for f in R.GRID if f not in q.columns]
 print("列が無い要因（本番データでのみ計算されるものは可）:", missing)

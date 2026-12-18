@@ -245,7 +245,7 @@ def keep_rows(q, last_date):
     global _FULL_PX
     try:
         if isinstance(q.index, pd.RangeIndex) and q.index.start == 0 and q.index.step == 1:
-            _FULL_PX = {k: q[k].to_numpy(float).copy() for k in ("open", "high", "close")}
+            _FULL_PX = {k: q[k].to_numpy(float).copy() for k in ("open", "high", "close") + (("low",) if "low" in q.columns else ())}
             _FULL_PX["code"] = pd.factorize(q["code"])[0].astype(np.int32)
     except Exception as e:
         print("点検用の値段の保存に失敗（点検欄の一部が空になる）:", e)
@@ -4618,6 +4618,83 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
         _, bw, _ = sim(bt, hold=hold_, tp=tp_)
         md.append(f"| +{tp_*100:.0f}% | {hold_}日 | {n_} | {pct(w_)} | {pct(p_, 2)} | {pct(bw)} | "
                   f"{(w_ - bw) * 100:+.1f}pt |" if w_ is not None and bw is not None else f"| +{tp_*100:.0f}% | {hold_}日 | {n_} | - | - | - | - |")
+    # 担当2(2026-12-19)：研究③の宿題「利確×損切り×日数を5年分で比べる」。採用ルール・基準（上昇中の全銘柄）・
+    # 局面の多い Amihud急変×窓 系統を、利確+5〜+20%・損切り-5〜-10%/なし・3〜20日で並べる（情報用。研究③の定義と採用基準は変えない）。
+    # 同じ日に利確と損切りの両方に届いたら損切りが先（本番の定義と同じ）。1日あたり＝平均損益/平均保有日数
+    if PROFILE == "momo":
+        try:
+            if _FULL_PX is not None and "low" in _FULL_PX and len(q) and int(q.index.max()) < len(_FULL_PX["open"]):
+                lo = _FULL_PX["low"]
+            else:
+                lo = q["low"].to_numpy(float)
+            MAXH = 20
+
+            def _paths(tt):
+                ii = tt.index.to_numpy()
+                ii = ii[(ii + MAXH < NPX)]
+                ii = ii[(cd[np.minimum(ii + MAXH, NPX - 1)] == cd[ii])]
+                a_ = ii + 1
+                ok = np.isfinite(o[a_]) & (o[a_] > 0)
+                ii, a_ = ii[ok], a_[ok]
+                off = a_[:, None] + np.arange(MAXH)[None, :]
+                return o[a_], h[off], lo[off], c[off]
+
+            def _exit(px, tp, sl, hold):
+                op, hh, ll, cc = px
+                if len(op) == 0:
+                    return None
+                hh, ll, cc = hh[:, :hold], ll[:, :hold], cc[:, :hold]
+                n = len(op)
+                hit_tp = hh >= op[:, None] * (1 + tp)
+                hit_sl = (ll <= op[:, None] * (1 - sl)) if sl else np.zeros_like(hit_tp)
+                big = hold + 1
+                d_tp = np.where(hit_tp.any(1), hit_tp.argmax(1), big)
+                d_sl = np.where(hit_sl.any(1), hit_sl.argmax(1), big)
+                last = cc[:, -1] / op - 1
+                pnl = np.where((d_sl <= d_tp) & (d_sl < big), -sl if sl else 0.0,
+                               np.where(d_tp < big, tp, last))
+                pnl = np.where(np.isfinite(pnl), pnl, np.nan)
+                days = np.minimum(np.minimum(d_tp, d_sl), hold - 1) + 1
+                m = np.isfinite(pnl)
+                if m.sum() == 0:
+                    return None
+                return (int(m.sum()), float(np.nanmean(pnl)), float(np.nanmean(pnl) / np.mean(days[m])),
+                        float(np.nanquantile(pnl, 0.1)), float(np.mean(d_tp[m] < np.minimum(d_sl[m], big))))
+
+            _bt = bt if len(bt) <= 150000 else bt.sample(150000, random_state=0)
+            _rows = [("採用ルール", _paths(t)), ("基準（上昇中の全銘柄）", _paths(_bt))]
+            _am = [("illiq_chg", ">=", 2.0), ("gap", ">=", 0.02), ("vol20", ">=", 0.04)]
+            if all(cc[0] in q.columns for cc in _am):
+                _rows.append(("Amihud急変≥200%×窓≥2%×ボラ≥4%", _paths(dedup_trades(q, apply(q, _am)))))
+            md += ["", f"## 利確×損切り×日数の比較（研究③の宿題。情報用：本来は +{TP*100:g}%・-{SL*100:g}%・{HOLD}日）", "",
+                   "各セルは 平均損益／1日あたり／下位10%の損。同じ日に両方届いたら損切りが先。", ""]
+            for lab_, px_ in _rows:
+                if px_ is None or len(px_[0]) == 0:
+                    continue
+                res = []
+                for tp_ in (0.05, 0.10, 0.15, 0.20):
+                    for sl_ in (0.05, 0.07, 0.10, None):
+                        for hold_ in (3, 5, 10, 20):
+                            r_ = _exit(px_, tp_, sl_, hold_)
+                            if r_:
+                                res.append((tp_, sl_, hold_) + r_)
+                if not res:
+                    continue
+                md += [f"### {lab_}（取引 {res[0][3]} 件）", "",
+                       "| 利確 | 損切り | 3日 | 5日 | 10日 | 20日 |", "|---|---|---|---|---|---|"]
+                for tp_ in (0.05, 0.10, 0.15, 0.20):
+                    for sl_ in (0.05, 0.07, 0.10, None):
+                        cells = []
+                        for hold_ in (3, 5, 10, 20):
+                            rr = [x for x in res if x[0] == tp_ and x[1] == sl_ and x[2] == hold_]
+                            cells.append(f"{pct(rr[0][4], 2)}／{pct(rr[0][5], 2)}／{pct(rr[0][6], 1)}" if rr else "-")
+                        md.append(f"| +{tp_*100:.0f}% | {('-%g%%' % (sl_*100)) if sl_ else 'なし'} | " + " | ".join(cells) + " |")
+                best = sorted(res, key=lambda x: -x[5])[:3]
+                md += ["", "- 1日あたりの上位：" + "、".join(
+                    f"+{x[0]*100:.0f}%/{('-%g%%' % (x[1]*100)) if x[1] else '損切りなし'}/{x[2]}日 {pct(x[5], 2)}（平均 {pct(x[4], 2)}・下位10% {pct(x[6], 1)}）"
+                    for x in best), ""]
+        except Exception as e:
+            md += ["", f"（利確×損切り×日数の比較に失敗：{e}）"]
     # 日付の効果と銘柄選びの効果：信号が出た日と同じ日に、条件を減らして買った場合（その日に買うこと自体の勝率）
     sd_ = set(pd.to_datetime(t["date"]).dt.normalize())
     md += ["", "## 信号が出た日と同じ日に買った場合（日付の効果と銘柄選びの効果の分離）", "",
