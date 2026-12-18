@@ -77,6 +77,57 @@ def grow(name, fetch_raw, norm, keys):
     return True
 
 
+def grow_short_sale(jq):
+    """担当2(2026-12-19)：空売り残高報告（発行済株式数の0.5%以上の大口の空売り・銘柄別・J-Quants の公式データ）。
+    開示日を1日ずつ取る（全銘柄が1回で取れる）。前の報告から続く持ち高を数えるため、株価より1年前（2020-06）から取る。
+    時間予算に達したら途中で止め、次回続きから。失敗しても止めない"""
+    name = "short_sale"
+    cur = cache.load(name)
+    done = _prog().get(name)
+    start = pd.Timestamp(os.environ.get("SHORT_SALE_START", "2020-06-01")) if done is None else pd.Timestamp(done) + pd.Timedelta(days=1)
+    end = pd.Timestamp(dt.datetime.now(JST).date())
+    days = pd.bdate_range(start, end)
+    if len(days) == 0:
+        return True
+    print(f"  {name}: {days[0].date()}〜 {len(days)}営業日分が未取得")
+    keep = ["DiscDate", "CalcDate", "Code", "SSName", "FundName", "ShrtPosToSO"]
+    buf, last_ok = [], None
+    t1, cap = time.time(), float(os.environ.get("SHORT_SALE_MINUTES", "12")) * 60   # 1回の実行で使う時間の上限（ルール探索を遅らせない）
+    for k, d in enumerate(days, 1):
+        if time.time() - T0 > BUDGET or time.time() - t1 > cap:
+            print(f"  {name}: 時間予算に達したので中断（次回続きから）")
+            break
+        try:
+            r = jq.cli.get_mkt_short_sale_report(disclosed_date=d.strftime("%Y%m%d"))
+        except Exception as e:
+            print(f"  {name} {d.date()} error {str(e)[:120]}")
+            break
+        if r is not None and len(r) and set(keep) <= set(r.columns):
+            buf.append(r[keep].copy())
+        if d.date() < end.date():
+            last_ok = d
+        time.sleep(0.5)
+        if k % 40 == 0 or k == len(days):
+            if buf:
+                new = pd.concat(buf, ignore_index=True)
+                new["Code"] = new["Code"].astype(str)
+                cur = new if cur is None else pd.concat([cur, new], ignore_index=True)
+                cur = cur.drop_duplicates(keep).reset_index(drop=True)
+                cache.save(name, cur)
+                buf = []
+            if last_ok is not None:
+                _set_prog(name, last_ok)
+            print(f"    {name}: 〜{d.date()} 保存（{0 if cur is None else len(cur)}行）")
+    if buf:
+        new = pd.concat(buf, ignore_index=True)
+        new["Code"] = new["Code"].astype(str)
+        cur = new if cur is None else pd.concat([cur, new], ignore_index=True)
+        cache.save(name, cur.drop_duplicates(keep).reset_index(drop=True))
+        if last_ok is not None:
+            _set_prog(name, last_ok)
+    return True
+
+
 def main():
     jq = JQuants()
     ok_q = grow("raw_quotes", jq.raw_quotes, _norm_q, ["code", "date"])
@@ -127,6 +178,10 @@ def main():
                     print(f"short_ratio {len(_n)}行 {_n['sector33'].nunique()}業種 〜{_n['date'].max().date()}")
         except (Exception, SystemExit) as e:
             print("short_ratio error", e)
+        try:
+            grow_short_sale(jq)
+        except (Exception, SystemExit) as e:
+            print("short_sale error", e)
     try:
         if cache.load("listed") is None or ok_q:
             jq.listed(use_cache=True)
