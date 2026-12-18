@@ -384,6 +384,7 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
         x["us10y_chg60"] = m["us10y"] - m["us10y"].shift(60)
         x["us10y_hi250"] = m["us10y"] - m["us10y"].rolling(250, min_periods=120).max()
         x["sp_dev200"] = m["sp500"] / m["sp500"].rolling(200, min_periods=150).mean() - 1
+        x["jgb10y_lv"] = m["jgb10y"]   # 担当1 2026-12-18：株式の益回り−国債金利の計算用（GRIDには入れない）
         # 日付 t には「t より前の日付」の値を使う
         x.index = x.index + pd.Timedelta(days=1)
         x = x[~x.index.duplicated(keep="last")]
@@ -1275,6 +1276,26 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
     q = _ljoin(q, _amax.rename("mkt_hi_days"), on="date", how="left")
     q = _ljoin(q, (mix / mix.rolling(120, min_periods=60).max() - 1).rename("mkt_dd120"), on="date", how="left")
     q["sec_rank20"] = q.groupby(["date", "sector"])["ret20"].rank(pct=True) if "sector" in q.columns else np.nan
+    # 仮説(2026-12-18 担当1 2周目)：値動き以外の3観点。
+    #  mkt_eyg      市場全体の益回り(会社予想の営業利益/時価総額の中央値)−日本10年金利(前日)。株式が債券に比べて割安な局面ほど急落後の戻りが続くか（株式のリスクプレミアム）
+    #  mkt_eyg_chg20 その20営業日変化（急落で益回りが跳ねた＝短期間で割安になった）
+    #  fx_eq_gap20  ドル円の20日変化(前日まで)−市場全体の20日騰落(中央値)。円安（輸出の追い風）なのに株安＝為替で説明できない下げは戻りやすいか
+    #  sec_bot_days20 直近20日で、その日の騰落が業種内の下位10%だった日数（1日の急落か、毎日のように業種内で売られ続けたか）。いずれも t 終値時点で確定
+    if "op_yield" in q.columns and "jgb10y_lv" in q.columns:
+        _ey = q.groupby("date")["op_yield"].median()
+        _jl = q.groupby("date")["jgb10y_lv"].first() / 100.0
+        _eyg = (_ey - _jl).sort_index()
+        q = _ljoin(q, _eyg.rename("mkt_eyg"), on="date", how="left")
+        q = _ljoin(q, (_eyg - _eyg.shift(20)).rename("mkt_eyg_chg20"), on="date", how="left")
+    else:
+        q["mkt_eyg"] = np.nan
+        q["mkt_eyg_chg20"] = np.nan
+    q["fx_eq_gap20"] = (q["usdjpy_ret20"] - q["mkt20"]) if "usdjpy_ret20" in q.columns else np.nan
+    if "sector" in q.columns:
+        _r1r = q.groupby(["date", "sector"])["ret1"].rank(pct=True)
+        q["sec_bot_days20"] = (_r1r <= 0.1).astype(float).where(_r1r.notna()).groupby(q["code"]).transform(lambda s_: s_.rolling(20, min_periods=15).sum())
+    else:
+        q["sec_bot_days20"] = np.nan
     q["hammer5"] = (q["shadow_lo"] >= 0.02).astype(float).where(q["shadow_lo"].notna()).groupby(q["code"]).transform(lambda s: s.rolling(5, min_periods=5).sum())
     # 仮説(2026-12-03 担当1 168周目)：上ヒゲ（高値−始値・終値の高い方）/株価と、直近5日で上ヒゲ≥2%の日数。
     # 急落中の戻りが毎回売られている（上値の売り圧力・やれやれ売り）か、上ヒゲが無く素直に戻っているか。t の四本値で確定
@@ -2461,6 +2482,10 @@ GRID = {
     "mkt_hi_days": [("<=", 10), ("<=", 30), (">=", 60)],
     "mkt_dd120": [("<=", -0.15), ("<=", -0.10), (">=", -0.03)],
     "sec_rank20": [("<=", 0.1), ("<=", 0.25), (">=", 0.75)],
+    "mkt_eyg": [(">=", 0.08), (">=", 0.06), ("<=", 0.04)],                 # 担当1 2026-12-18：株式の益回り−国債金利
+    "mkt_eyg_chg20": [(">=", 0.01), (">=", 0.005), ("<=", 0.0)],
+    "fx_eq_gap20": [(">=", 0.1), (">=", 0.05), ("<=", -0.05)],          # 円安なのに株安
+    "sec_bot_days20": [(">=", 6), (">=", 4), ("<=", 1)],
     "hammer5":   [(">=", 3), (">=", 2), ("<=", 0)],
     # 仮説(2026-11-22 28回目)：日次リターンの自己相関・株価の水準・直近5日の引け位置の平均
     "ac20":      [("<=", -0.3), ("<=", -0.15), (">=", 0.15)],
@@ -2844,7 +2869,7 @@ LABEL = {
     "lo_days60": "60日安値からの経過日数",
     "mkt_dn_streak": "市場全体の連続下落日数(前日比の中央値)", "mkt_lo60_frac": "60日安値をつけた銘柄の割合(市場全体)",
     "sec_rel5": "業種の5日騰落-市場全体の5日騰落",
-    "mkt_dd60": "日本の市場全体の60日高値からの下落(中央値指数)", "mkt_hi_days": "市場全体の120日高値からの経過日数(下げ相場の長さ)", "mkt_dd120": "市場全体の120日高値からの下落(中央値指数)", "sec_rank20": "業種内の20日騰落の順位(0=最も下げた)",
+    "mkt_dd60": "日本の市場全体の60日高値からの下落(中央値指数)", "mkt_hi_days": "市場全体の120日高値からの経過日数(下げ相場の長さ)", "mkt_dd120": "市場全体の120日高値からの下落(中央値指数)", "sec_rank20": "業種内の20日騰落の順位(0=最も下げた)", "mkt_eyg": "市場全体の益回り(予想営業利益/時価総額の中央値)−日本10年金利", "mkt_eyg_chg20": "市場全体の益回り−金利の20日変化", "fx_eq_gap20": "ドル円の20日変化−市場全体の20日騰落(円安なのに株安)", "sec_bot_days20": "直近20日で騰落が業種内の下位10%だった日数",
     "hammer5": "直近5日で下ヒゲ≥2%の日数",
     "ac20": "日次リターンの20日自己相関", "px_lvl": "株価の水準(円)", "clpos5": "直近5日の引け位置の平均", "mkt_clpos": "市場全体の当日の引け位置(中央値、0=安値引け)", "sec_clpos": "業種の当日の引け位置(中央値)",
     "opm_chg": "営業利益率の前年同期比の変化(直近の決算)", "fx_vol20": "ドル円の20日ボラ(日次・前日)", "wti_vol20": "原油(WTI)の20日ボラ(日次・前日)", "rate_vol20": "米10年金利の日次変化の20日ボラ(%pt・前日)",
@@ -2903,7 +2928,7 @@ def fmt_cond(f, op, th):
         return f"{DOW[int(th)]}曜日"
     if f == "dom":
         return f"{lab} {op} {th:g}日"
-    if f in ("days_hi20", "crash_d40", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "pen_days", "crash_days", "cb_next", "hol_after", "disc_lag", "nfp_days", "msci_days", "stop_hi60", "dip_age"):
+    if f in ("days_hi20", "sec_bot_days20", "crash_d40", "lo_days60", "mkt_dn_streak", "min1_days", "gap_dn_cnt20", "vmax_days", "sq_days", "div_days", "div_after", "sec_dn_streak", "sec_crash_days", "ll_streak", "lh_streak", "stop_lo5", "stop_hi20", "mkt_hi_days", "gap_age", "mkt_gapdn20", "hi_age60", "turn_up", "qe_days", "pen_days", "crash_days", "cb_next", "hol_after", "disc_lag", "nfp_days", "msci_days", "stop_hi60", "dip_age"):
         return f"{lab} {op} {th:g}日"
     if f in ("stress_n", "stress_off"):
         return f"{lab} {op} {th:g}個"
