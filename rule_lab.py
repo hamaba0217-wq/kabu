@@ -1326,6 +1326,21 @@ def add_features(q: pd.DataFrame) -> pd.DataFrame:
         _alive = _alive & _n
         _ws = _ws + _alive.astype(float)
     q["wk_dn_streak"] = _ws.where(q["ret5"].notna())
+    # 仮説(2026-12-18 担当1 4周目)：週足の連続下落（wk_dn_streak）の深掘り。
+    #  sec_sudden  同業種で「前の週は上げていたのに今週-8%以下（wk_dn_streak≤1 かつ 5日騰落≤-8%）」の銘柄の割合（業種ごと突然崩れたか）
+    #  mkt_wk_dn   市場全体の5日騰落(中央値)が連続してマイナスの週数（市場が何週も下げ続けた中の急落か、市場も突然の急落か）。いずれも t 終値時点で確定
+    _sud = ((q["wk_dn_streak"] <= 1) & (q["ret5"] <= -0.08)).astype(float).where(q["ret5"].notna())
+    q["sec_sudden"] = _sud.groupby([q["date"], q["sector"]]).transform("mean") if "sector" in q.columns else np.nan
+    if "mkt5" in q.columns:
+        _m5 = q.groupby("date")["mkt5"].first().sort_index()
+        _mw = pd.Series(0.0, index=_m5.index)
+        _ma = pd.Series(True, index=_m5.index)
+        for _k in range(8):
+            _ma = _ma & (_m5.shift(5 * _k) < 0)
+            _mw = _mw + _ma.astype(float)
+        q["mkt_wk_dn"] = q["date"].map(_mw.where(_m5.notna()))
+    else:
+        q["mkt_wk_dn"] = np.nan
     q["hammer5"] = (q["shadow_lo"] >= 0.02).astype(float).where(q["shadow_lo"].notna()).groupby(q["code"]).transform(lambda s: s.rolling(5, min_periods=5).sum())
     # 仮説(2026-12-03 担当1 168周目)：上ヒゲ（高値−始値・終値の高い方）/株価と、直近5日で上ヒゲ≥2%の日数。
     # 急落中の戻りが毎回売られている（上値の売り圧力・やれやれ売り）か、上ヒゲが無く素直に戻っているか。t の四本値で確定
@@ -2520,6 +2535,8 @@ GRID = {
     "sec_bot_days10": [(">=", 4), (">=", 2), ("<=", 0)],
     "sec_z20": [("<=", -2.5), ("<=", -1.5), (">=", 0.0)],
     "wk_dn_streak": [(">=", 4), (">=", 3), ("<=", 0)],
+    "sec_sudden": [(">=", 0.3), (">=", 0.1), ("<=", 0.0)],          # 担当1 2026-12-18 4周目：業種ごと突然崩れた
+    "mkt_wk_dn": [(">=", 3), (">=", 2), ("<=", 1)],
     "hammer5":   [(">=", 3), (">=", 2), ("<=", 0)],
     # 仮説(2026-11-22 28回目)：日次リターンの自己相関・株価の水準・直近5日の引け位置の平均
     "ac20":      [("<=", -0.3), ("<=", -0.15), (">=", 0.15)],
@@ -2903,7 +2920,7 @@ LABEL = {
     "lo_days60": "60日安値からの経過日数",
     "mkt_dn_streak": "市場全体の連続下落日数(前日比の中央値)", "mkt_lo60_frac": "60日安値をつけた銘柄の割合(市場全体)",
     "sec_rel5": "業種の5日騰落-市場全体の5日騰落",
-    "mkt_dd60": "日本の市場全体の60日高値からの下落(中央値指数)", "mkt_hi_days": "市場全体の120日高値からの経過日数(下げ相場の長さ)", "mkt_dd120": "市場全体の120日高値からの下落(中央値指数)", "sec_rank20": "業種内の20日騰落の順位(0=最も下げた)", "mkt_eyg": "市場全体の益回り(予想営業利益/時価総額の中央値)−日本10年金利", "mkt_eyg_chg20": "市場全体の益回り−金利の20日変化", "fx_eq_gap20": "ドル円の20日変化−市場全体の20日騰落(円安なのに株安)", "sec_bot_days20": "直近20日で騰落が業種内の下位10%だった日数", "sec_bot5_days20": "直近20日で騰落が業種内の下位5%だった日数", "sec_bot_days10": "直近10日で騰落が業種内の下位10%だった日数", "sec_z20": "業種の20日騰落の、その業種の過去250日での異例さ(z値)", "wk_dn_streak": "週足(5営業日ごと)の連続下落の週数",
+    "mkt_dd60": "日本の市場全体の60日高値からの下落(中央値指数)", "mkt_hi_days": "市場全体の120日高値からの経過日数(下げ相場の長さ)", "mkt_dd120": "市場全体の120日高値からの下落(中央値指数)", "sec_rank20": "業種内の20日騰落の順位(0=最も下げた)", "mkt_eyg": "市場全体の益回り(予想営業利益/時価総額の中央値)−日本10年金利", "mkt_eyg_chg20": "市場全体の益回り−金利の20日変化", "fx_eq_gap20": "ドル円の20日変化−市場全体の20日騰落(円安なのに株安)", "sec_bot_days20": "直近20日で騰落が業種内の下位10%だった日数", "sec_bot5_days20": "直近20日で騰落が業種内の下位5%だった日数", "sec_bot_days10": "直近10日で騰落が業種内の下位10%だった日数", "sec_z20": "業種の20日騰落の、その業種の過去250日での異例さ(z値)", "wk_dn_streak": "週足(5営業日ごと)の連続下落の週数", "sec_sudden": "同業種で突然急落した銘柄の割合(前の週は上げ・今週-8%以下)", "mkt_wk_dn": "市場全体の週足(5日騰落の中央値)の連続下落の週数",
     "hammer5": "直近5日で下ヒゲ≥2%の日数",
     "ac20": "日次リターンの20日自己相関", "px_lvl": "株価の水準(円)", "clpos5": "直近5日の引け位置の平均", "mkt_clpos": "市場全体の当日の引け位置(中央値、0=安値引け)", "sec_clpos": "業種の当日の引け位置(中央値)",
     "opm_chg": "営業利益率の前年同期比の変化(直近の決算)", "fx_vol20": "ドル円の20日ボラ(日次・前日)", "wti_vol20": "原油(WTI)の20日ボラ(日次・前日)", "rate_vol20": "米10年金利の日次変化の20日ボラ(%pt・前日)",
@@ -2950,7 +2967,7 @@ def fmt_cond(f, op, th):
     lab = LABEL.get(f, f)
     if f in ("ma_up", "new_hi", "gc5", "hol_next", "engulf", "safe2", "biz_ok", "bps_ok"):
         return lab
-    if f == "wk_dn_streak":
+    if f in ("wk_dn_streak", "mkt_wk_dn"):
         return f"{lab} {op} {th:g}週"
     if f in ("up_streak", "dn_streak"):
         return f"{lab} {op} {th:g}日"
