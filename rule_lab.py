@@ -599,7 +599,7 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
     # 仮説(担当2 51周目)：信用取引週末残高（需給）。急落中に個人が買い増した（信用買い残が増えた）銘柄は戻りの重し、
     # 投げ・追証で買い残が減った銘柄は戻りやすい。週末（金曜）基準の残高は通常2営業日後（火曜）に公表されるが、
     # 連休の週（GW など）は翌週金曜の公表になるため、先読みを避けて基準日+7日から使う
-    q["mg_ratio"] = q["mg_long_chg4"] = q["mg_short_chg4"] = q["mg_long_d"] = q["mg_short_d"] = q["mg_long_chg12"] = q["mg_cost_gap"] = q["mg_cost_gap13"] = q["mg_short_gap"] = np.nan
+    q["mg_ratio"] = q["mg_long_chg4"] = q["mg_short_chg4"] = q["mg_long_d"] = q["mg_short_d"] = q["mg_long_chg12"] = q["mg_cost_gap"] = q["mg_cost_gap13"] = q["mg_short_gap"] = q["mg_due"] = q["mg_due_past"] = np.nan
     try:
         import cache
         mg = cache.load("margin")
@@ -611,6 +611,12 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
             mg["_l4"] = mg.groupby("code")["long_margin"].shift(4)
             mg["_s4"] = mg.groupby("code")["short_margin"].shift(4)
             mg["_l12"] = mg.groupby("code")["long_margin"].shift(12)   # 2026-12-03 担当1 160周目
+            # 仮説(2026-12-19 担当1 12周目)：制度信用の6か月期日。22〜26週前に増えた買い残（期日が迫り決済売りが出やすい）と、
+            # 27〜30週前に増えた買い残（期日を過ぎて重しが外れた）の、いまの買い残に対する割合。週末残高の公表遅れは下の _avail で吸収
+            _dl = mg.groupby("code")["long_margin"].diff().clip(lower=0)
+            _gd = _dl.groupby(mg["code"])
+            mg["_due"] = _gd.transform(lambda x: x.shift(22).rolling(5, min_periods=3).sum())
+            mg["_past"] = _gd.transform(lambda x: x.shift(27).rolling(4, min_periods=3).sum())
             # 仮説(2026-12-19 担当1 3周目)：信用買い方の推定含み損率。買い残が増えた週の終値を増加分で加重した26週の平均取得価格を推定し、
             # t の終値との差を見る（大きな含み損＝追証・投げが出尽くしたか、まだ戻り売りの重しか）。基準日の終値は基準日時点で確定
             try:
@@ -643,7 +649,7 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
                 mg["_mcost"] = mg["_mcost13"] = mg["_scost"] = np.nan
             mg["_avail"] = mg["date"] + pd.Timedelta(days=7)
             mg = mg.drop(columns=["date"]).sort_values("_avail")
-            q = _dropc(q, ["mg_ratio", "mg_long_chg4", "mg_short_chg4", "mg_long_d", "mg_short_d", "mg_long_chg12", "mg_cost_gap", "mg_cost_gap13", "mg_short_gap"])
+            q = _dropc(q, ["mg_ratio", "mg_long_chg4", "mg_short_chg4", "mg_long_d", "mg_short_d", "mg_long_chg12", "mg_cost_gap", "mg_cost_gap13", "mg_short_gap", "mg_due", "mg_due_past"])
             q = _masof(q, mg, left_on="date", right_on="_avail", by="code", direction="backward",
                               tolerance=pd.Timedelta(days=14))
             q = _sort_cd(q)
@@ -655,9 +661,11 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
             # 仮説(2026-12-03 担当1 160周目)：売り残の回転日数（売り残/20日平均出来高。大きいほど買い戻しの燃料）と、買い残の12週変化（急落前からの押し目買いの積み上がり）
             q["mg_short_d"] = q["short_margin"] / _v20.where(_v20 > 0)
             q["mg_long_chg12"] = q["long_margin"] / q["_l12"].where(q["_l12"] > 0) - 1
+            q["mg_due"] = (q["_due"] / q["long_margin"].where(q["long_margin"] > 0)).clip(upper=5) if "_due" in q.columns else np.nan
+            q["mg_due_past"] = (q["_past"] / q["long_margin"].where(q["long_margin"] > 0)).clip(upper=5) if "_past" in q.columns else np.nan
             for _nm, _cc in (("mg_cost_gap", "_mcost"), ("mg_cost_gap13", "_mcost13"), ("mg_short_gap", "_scost")):
                 q[_nm] = q["close"] / q[_cc].where(q[_cc] > 0) - 1 if _cc in q.columns else np.nan
-            q = _dropc(q, ["long_margin", "short_margin", "_l4", "_s4", "_l12", "_avail", "_mcost", "_mcost13", "_scost"])
+            q = _dropc(q, ["long_margin", "short_margin", "_l4", "_s4", "_l12", "_avail", "_mcost", "_mcost13", "_scost", "_due", "_past"])
     except Exception as e:
         print(f"[警告] 信用残データなし: {e}")
     # 仮説(2026-11-25 担当1 100周目)：決算期末までの月数（季節性。期末前の配当・株主優待の権利取り、期末後の決算待ち）。
@@ -2705,6 +2713,8 @@ GRID = {
     "mg_long_chg4": [("<=", 0), ("<=", -0.1), (">=", 0.1), (">=", 0.3)],
     "mg_cost_gap": [("<=", -0.2), ("<=", -0.1), (">=", -0.05)],   # 担当1 2026-12-19 3周目：信用買い方の推定含み損率
     "mg_cost_gap13": [("<=", -0.2), (">=", -0.05)],
+    "mg_due": [(">=", 0.3), (">=", 0.15), ("<=", 0.03)],
+    "mg_due_past": [(">=", 0.3), ("<=", 0.03)],
     "mg_short_gap": [("<=", -0.2), ("<=", -0.1), (">=", 0.0)],
     "mkt_mg_gap": [("<=", -0.15), ("<=", -0.1), (">=", -0.03)],
     "mg_long_sh": [(">=", 0.05), (">=", 0.02), ("<=", 0.005)],
@@ -3034,7 +3044,7 @@ LABEL = {
     "rate_sp": "日米10年金利差の水準(%pt・前日)", "sec_crash_days": "業種の急落状態(急落割合≥15%)の連続日数", "sec_rank5": "業種内の5日騰落の順位(0=最も下げた)",
     "bps_chg": "BPSの前回決算からの変化", "mkt_lo60_chg5": "市場全体の60日安値割合の5日変化", "sec_op_yoy": "業種内の営業利益の前年同期比(中央値)",
     "sec5_rank": "業種の5日騰落の業種間の順位(0=最も下げた)", "dd20": "20日高値(終値)からの下落率",
-    "mfg_sp20": "製造業-非製造業の20日騰落の差(中央値)", "mom_sp5": "モメンタムの崩れ(60日騰落の上位3割-下位3割の直近5日騰落の差)", "xsec_disp20": "業種の20日騰落の業種間のばらつき(標準偏差)", "mkt_us_corr20": "日本市場全体と前夜の米国株の20日相関", "mkt_us_corr_chg": "日本市場と米国株の20日相関−60日相関", "disc_share": "20日の下げのうち決算発表後の反応の割合(発表なし=0)", "stop_lo5": "直近5日のストップ安(制限値幅いっぱいで安値引け)の日数", "stop_hi20": "直近20日のストップ高の日数", "mkt_stop_lo": "当日ストップ安の銘柄の割合(市場全体)", "xsec_disp_chg5": "業種間のばらつきの5日変化", "xsec_disp_rel60": "業種間のばらつきの60日平均に対する倍率", "xsec_disp_pk10": "業種間のばらつきの直近10日の最大に対する位置(1=今日が山)", "xsec_disp_d4": "直近10日で業種間のばらつき≥4%の日数", "crash_sec_n": "同業種急落≥15%の業種の数(33業種中)", "crash_sec_chg5": "同業種急落≥15%の業種の数の5日変化", "mkt_rate_corr60": "市場全体と日本10年金利の変化の60日相関", "mkt_rate_corr_chg": "市場全体と金利の20日相関−60日相関", "mkt_fx_corr60": "市場全体とドル円の60日相関", "mkt_fx_corr_chg": "市場全体とドル円の20日相関−60日相関", "mg_ratio": "信用倍率(信用買い残/売り残・前週末)", "mg_long_chg4": "信用買い残の4週変化率", "mg_short_chg4": "信用売り残の4週変化率", "mg_long_d": "信用買い残が20日平均出来高の何日分か", "mg_cost_gap": "信用買い方の推定含み損率(終値/買い残が増えた週の加重平均終値(26週)−1)", "mg_cost_gap13": "信用買い方の推定含み損率(13週で推定)", "mkt_mg_gap": "市場全体の信用買い方の推定含み損率(中央値)", "mg_long_sh": "信用買い残の発行済株式数に対する割合(回転日数×回転率で近似)", "mg_short_sh": "信用売り残の発行済株式数に対する割合(近似)", "mg_long_sh_rel": "信用買い残の株数割合/業種の中央値", "sec_mg_gap": "業種全体の信用買い方の推定含み損率(中央値)", "mg_gap_rel": "信用買い方の推定含み損率−業種の中央値", "mg_short_gap": "信用売り方の推定損益(終値/売り残が増えた週の加重平均終値(26週)−1。マイナス=売り方が利益)", "mkt_mg_chg4": "市場全体の信用買い残の4週変化(売買代金5億円以上の銘柄の中央値)", "frgn_net1": "海外投資家の買い越し(直近1週・売買代金比)", "frgn_net4": "海外投資家の買い越し(4週・売買代金比)", "ind_net4": "個人の買い越し(4週・売買代金比)", "trst_net4": "信託銀行(年金など)の買い越し(4週・売買代金比)", "busco_net4": "事業法人(自社株買いなど)の買い越し(4週・売買代金比)", "flow_div4": "個人−海外投資家の買い越しの差(4週・売買代金比。プラス=個人が買い海外が売る)", "frgn_turn": "海外投資家の直近1週−4週の週平均の買い越し(プラス=売りの和らぎ)", "dip_age": "20日騰落-15%以下が続いている営業日数(1=今日はじめて)", "nk_beta": "日経225寄りの度合い(TOPIXを除いた日経225−TOPIXの差への60日感応度)", "nt_dn5": "日経225−TOPIX(ETF)の5日累計の騰落差", "nk_beta120": "日経225寄りの度合い(120日)","sec20_rank": "業種の20日騰落の業種間の順位(0=最も下げた)", "sec_rank_chg20": "業種の20日騰落の順位の20日変化(マイナス=上位から下位へ)", "sec_rank_pmax": "業種の20〜80日前の順位の最大(1=少し前まで最上位)",
+    "mfg_sp20": "製造業-非製造業の20日騰落の差(中央値)", "mom_sp5": "モメンタムの崩れ(60日騰落の上位3割-下位3割の直近5日騰落の差)", "xsec_disp20": "業種の20日騰落の業種間のばらつき(標準偏差)", "mkt_us_corr20": "日本市場全体と前夜の米国株の20日相関", "mkt_us_corr_chg": "日本市場と米国株の20日相関−60日相関", "disc_share": "20日の下げのうち決算発表後の反応の割合(発表なし=0)", "stop_lo5": "直近5日のストップ安(制限値幅いっぱいで安値引け)の日数", "stop_hi20": "直近20日のストップ高の日数", "mkt_stop_lo": "当日ストップ安の銘柄の割合(市場全体)", "xsec_disp_chg5": "業種間のばらつきの5日変化", "xsec_disp_rel60": "業種間のばらつきの60日平均に対する倍率", "xsec_disp_pk10": "業種間のばらつきの直近10日の最大に対する位置(1=今日が山)", "xsec_disp_d4": "直近10日で業種間のばらつき≥4%の日数", "crash_sec_n": "同業種急落≥15%の業種の数(33業種中)", "crash_sec_chg5": "同業種急落≥15%の業種の数の5日変化", "mkt_rate_corr60": "市場全体と日本10年金利の変化の60日相関", "mkt_rate_corr_chg": "市場全体と金利の20日相関−60日相関", "mkt_fx_corr60": "市場全体とドル円の60日相関", "mkt_fx_corr_chg": "市場全体とドル円の20日相関−60日相関", "mg_ratio": "信用倍率(信用買い残/売り残・前週末)", "mg_long_chg4": "信用買い残の4週変化率", "mg_short_chg4": "信用売り残の4週変化率", "mg_long_d": "信用買い残が20日平均出来高の何日分か", "mg_cost_gap": "信用買い方の推定含み損率(終値/買い残が増えた週の加重平均終値(26週)−1)", "mg_cost_gap13": "信用買い方の推定含み損率(13週で推定)", "mg_due": "6か月期日が迫る買い残の割合(22〜26週前の買い残の増加/いまの買い残)", "mg_due_past": "6か月期日を過ぎた買い残の割合(27〜30週前の増加/いまの買い残)", "mkt_mg_gap": "市場全体の信用買い方の推定含み損率(中央値)", "mg_long_sh": "信用買い残の発行済株式数に対する割合(回転日数×回転率で近似)", "mg_short_sh": "信用売り残の発行済株式数に対する割合(近似)", "mg_long_sh_rel": "信用買い残の株数割合/業種の中央値", "sec_mg_gap": "業種全体の信用買い方の推定含み損率(中央値)", "mg_gap_rel": "信用買い方の推定含み損率−業種の中央値", "mg_short_gap": "信用売り方の推定損益(終値/売り残が増えた週の加重平均終値(26週)−1。マイナス=売り方が利益)", "mkt_mg_chg4": "市場全体の信用買い残の4週変化(売買代金5億円以上の銘柄の中央値)", "frgn_net1": "海外投資家の買い越し(直近1週・売買代金比)", "frgn_net4": "海外投資家の買い越し(4週・売買代金比)", "ind_net4": "個人の買い越し(4週・売買代金比)", "trst_net4": "信託銀行(年金など)の買い越し(4週・売買代金比)", "busco_net4": "事業法人(自社株買いなど)の買い越し(4週・売買代金比)", "flow_div4": "個人−海外投資家の買い越しの差(4週・売買代金比。プラス=個人が買い海外が売る)", "frgn_turn": "海外投資家の直近1週−4週の週平均の買い越し(プラス=売りの和らぎ)", "dip_age": "20日騰落-15%以下が続いている営業日数(1=今日はじめて)", "nk_beta": "日経225寄りの度合い(TOPIXを除いた日経225−TOPIXの差への60日感応度)", "nt_dn5": "日経225−TOPIX(ETF)の5日累計の騰落差", "nk_beta120": "日経225寄りの度合い(120日)","sec20_rank": "業種の20日騰落の業種間の順位(0=最も下げた)", "sec_rank_chg20": "業種の20日騰落の順位の20日変化(マイナス=上位から下位へ)", "sec_rank_pmax": "業種の20〜80日前の順位の最大(1=少し前まで最上位)",
     "sec_vol_exp": "業種内のボラ拡大(5日/60日)の中央値",
     "engulf": "陽の包み足(前日陰線を当日陽線が包む)", "ll_streak": "安値の連続切り下げ日数", "rnd_up": "直下の価格の節目(100円・1000円など)からの距離",
     "sec_big20": "業種の大型株(時価総額上位3割)の20日騰落(中央値)", "big_gap20": "業種の大型株の20日騰落-その銘柄の20日騰落(その銘柄だけの下げ)", "sec_lead5": "業種内の大型株(時価総額上位3割)の5日騰落-業種全体(中央値)", "prior_crash": "2度目の急落(t-60〜t-21に20日騰落-15%以下の日あり=1)",
