@@ -4936,6 +4936,11 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
             spl_.append({"n": int(len(s_)), "win": float(s_["win"].mean()) if len(s_) else None,
                          "pnl": float(s_["pnl"].mean()) if len(s_) else None})
         spt_ = " / ".join(f"{x['n']}:{pct(x['win'])}" for x in spl_)
+        # 担当2 2026-12-18：各期間の取引が何局面・何信号日から来ているか（「3期間とも30件以上」が1局面の大量の信号だけで満たされていないかの目安。情報用）
+        _epl = []
+        for a_, b_ in zip(edges[:-1], edges[1:]):
+            _d2 = pd.to_datetime(tt.loc[(tt["date"] >= a_) & (tt["date"] < b_), "date"]).dt.normalize().drop_duplicates().sort_values()
+            _epl.append(f"{int((_d2.diff().dt.days.fillna(0) > 30).sum() + 1) if len(_d2) else 0}({len(_d2)})")
         why_ = _why({"n": int(len(tt)), "win": float(tt["win"].mean()), "splits": spl_}, rch_)
         dd = pd.to_datetime(tt["date"]).sort_values()
         epn = int((dd.diff().dt.days.fillna(0) > 30).sum() + 1)
@@ -4955,7 +4960,7 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
         srows.append((tt["win"].mean(), len(tt), tt["pnl"].mean(), wk.size, wk.iloc[:3].sum() / len(tt), epn,
                       " かつ ".join(fmt_cond(*c) for c in cs), qw["mean"].mean(), len(qw),
                       (qw5["mean"].min() if len(qw5) else None), b5, spt_, why_,
-                      len(gdw), float(_dm.mean()), float(gdw["size"].max() / len(tt)), cs, _volsplit(tt)))
+                      len(gdw), float(_dm.mean()), float(gdw["size"].max() / len(tt)), cs, _volsplit(tt), " / ".join(_epl)))
         _is = pd.to_datetime(tt["date"]) >= QUICK_FROM
         oos_rows.append((float(tt["win"].mean()), len(tt), int((~_is).sum()),
                          float(tt.loc[~_is, "win"].mean()) if (~_is).any() else None, int(_is.sum()),
@@ -4966,11 +4971,12 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
         md += ["", f"## seeds の局面集中（取引30件以上の {len(srows)} 個、勝率の高い順）", "",
                "（四半期の勝率＝取引のあった四半期を1つずつ等しく数えた勝率、最悪の四半期＝取引5件以上の四半期で最も低い勝率、"
                "信号日単位5%点＝信号日を単位にしたブートストラップ500回の勝率の5%点、"
-               "信号日均等の勝率＝信号日ごとの勝率を等しく数えた平均、最多の1日の割合＝取引が最も多い信号日が全取引に占める割合）", "",
-               "| 勝率 | 取引数 | 平均損益 | 週数 | 上位3週の割合 | 局面の数 | 四半期の勝率 | 四半期数 | 最悪の四半期 | 信号日単位5%点 | 条件 | 各期間(取引数:勝率) | 採用されない理由 | 信号日数 | 信号日均等の勝率 | 最多の1日の割合 |",
-               "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
-        md += [f"| {pct(w)} | {n} | {pct(p, 2)} | {wkn} | {t3*100:.0f}% | {e} | {pct(qm)} | {qn} | {pct(qmin)} | {pct(b5)} | {lbl} | {spt} | {why} | {nd} | {pct(dw)} | {d1*100:.0f}% |"
-               for w, n, p, wkn, t3, e, lbl, qm, qn, qmin, b5, spt, why, nd, dw, d1, *_ in srows]
+               "信号日均等の勝率＝信号日ごとの勝率を等しく数えた平均、最多の1日の割合＝取引が最も多い信号日が全取引に占める割合、"
+               "各期間の局面数(信号日数)＝3期間それぞれの取引が何局面（信号日の間が30日超で別）・何信号日から来ているか）", "",
+               "| 勝率 | 取引数 | 平均損益 | 週数 | 上位3週の割合 | 局面の数 | 四半期の勝率 | 四半期数 | 最悪の四半期 | 信号日単位5%点 | 条件 | 各期間(取引数:勝率) | 採用されない理由 | 信号日数 | 信号日均等の勝率 | 最多の1日の割合 | 各期間の局面数(信号日数) |",
+               "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        md += [f"| {pct(w)} | {n} | {pct(p, 2)} | {wkn} | {t3*100:.0f}% | {e} | {pct(qm)} | {qn} | {pct(qmin)} | {pct(b5)} | {lbl} | {spt} | {why} | {nd} | {pct(dw)} | {d1*100:.0f}% | {_r[18] if len(_r) > 18 else '-'} |"
+               for _r in srows for w, n, p, wkn, t3, e, lbl, qm, qn, qmin, b5, spt, why, nd, dw, d1, *_ in [_r]]
         # 担当2 118周目：局面が多くても勝率が保たれる版（採用基準 passes() とは別の見方。情報用）。
         # 採用ルールは局面が少ないので、局面・信号日が多く、信号日を等しく数えても高い seeds を並べて比べる
         try:
