@@ -2,7 +2,7 @@
 """
 macro.py — 株価以外の外部要因（公式・無料データのみ）
 
-  FRED（米セントルイス連銀）: VIX（恐怖指数）, 米10年金利, ドル円, WTI原油, S&P500, NASDAQ
+  FRED（米セントルイス連銀）: VIX（恐怖指数）, 米10年金利, ドル円, WTI原油, S&P500, NASDAQ, 社債スプレッド(BAA10Y), 長短金利差(T10Y2Y)
   財務省: 日本国債10年・2年金利（国債金利情報CSV）
 
 先読み防止：米国市場は東京の引け後に動き、財務省の金利は当日夕方の公表のため、
@@ -21,6 +21,8 @@ import requests
 FRED = {
     "vix": "VIXCLS", "us10y": "DGS10", "usdjpy": "DEXJPUS",
     "wti": "DCOILWTICO", "sp500": "SP500", "nasdaq": "NASDAQCOM",
+    # 2026-12-19 担当1：米国の社債の上乗せ金利（Moody's Baa−10年国債）と長短金利差（10年−2年）。どちらも翌営業日に確定
+    "baa10y": "BAA10Y", "t10y2y": "T10Y2Y",
 }
 MOF_URLS = ["https://www.mof.go.jp/jgbs/reference/interest_rate/data/jgbcm_all.csv",
             "https://www.mof.go.jp/jgbs/reference/interest_rate/jgbcm.csv"]
