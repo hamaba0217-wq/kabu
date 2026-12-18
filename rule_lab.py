@@ -4749,6 +4749,10 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
             _am = [("illiq_chg", ">=", 2.0), ("gap", ">=", 0.02), ("vol20", ">=", 0.04)]
             if all(cc[0] in q.columns for cc in _am):
                 _rows.append(("Amihud急変≥200%×窓≥2%×ボラ≥4%", _paths(dedup_trades(q, apply(q, _am)))))
+            # 担当2 12/19 03:25：反発型（決算で売られた上昇株の押し目・5年分 局面20）も並べ、「反発型は損切りなしが良い」が採用ルール以外でも出るかを見る
+            _dp = [("disc_ret", "<=", -0.05), ("dd20", "<=", -0.12)]
+            if all(cc[0] in q.columns for cc in _dp):
+                _rows.append(("決算で売られた上昇株の押し目（決算反応≤-5%×20日高値から≤-12%）", _paths(dedup_trades(q, apply(q, _dp)))))
             md += ["", f"## 利確×損切り×日数の比較（研究③の宿題。情報用：本来は +{TP*100:g}%・-{SL*100:g}%・{HOLD}日）", "",
                    "各セルは 平均損益／1日あたり／下位10%の損。同じ日に両方届いたら損切りが先、損切りの日に始値が損切りラインより下なら始値で売る。", ""]
             for lab_, px_ in _rows:
