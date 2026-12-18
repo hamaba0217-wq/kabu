@@ -419,9 +419,10 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
         _cuc = _cu["close"].reindex(dates).ffill(limit=3)
         ctx["cu_ret20"] = _cuc.pct_change(20)
         ctx["cu_ret5"] = _cuc.pct_change(5)
+        ctx["cu_ret1"] = _cuc.pct_change()   # 担当1 2026-12-18 7周目：銅との60日相関の計算用
         ctx["cu_au20"] = np.log(_cuc / _au["close"].reindex(dates).ffill(limit=3)).diff(20) if _au is not None else np.nan
     else:
-        ctx["cu_ret20"] = ctx["cu_ret5"] = ctx["cu_au20"] = np.nan
+        ctx["cu_ret20"] = ctx["cu_ret5"] = ctx["cu_au20"] = ctx["cu_ret1"] = np.nan
     # 仮説(2026-11-23 担当1 55周目)：中国株(東証上場の上証50連動ETF 1309)の20日・5日騰落（中国景気の不安＝製造業の需要の合図）。t 終値で確定。
     # 売買が少ないETFなので、欠けた日は直前の値（3日まで）
     _cn = _etf(q, ["1309", "13090"])
@@ -1008,6 +1009,17 @@ def add_context(q: pd.DataFrame) -> pd.DataFrame:
     else:
         q["oil_corr60"] = np.nan
         q["oil_tail20"] = np.nan
+    # 仮説(2026-12-18 担当1 7周目)：銅(ETF 1693)の日次騰落との60日相関（世界景気に連動する銘柄か。原油相関の別の測り方。
+    # 東証の円建てETFなので同じ日の終値どうし、t 終値で確定）。急落の軸の中で原油相関・銅相関の高い銘柄ほど戻る（速報）
+    if "cu_ret1" in q.columns and q["cu_ret1"].notna().any():
+        ok = x1.notna() & q["cu_ret1"].notna()
+        xa, fa = x1.where(ok), q["cu_ret1"].where(ok)
+        cxy = _roll(xa * fa) - _roll(xa) * _roll(fa)
+        sx = (_roll(xa * xa) - _roll(xa) ** 2).clip(lower=0) ** 0.5
+        sf = (_roll(fa * fa) - _roll(fa) ** 2).clip(lower=0) ** 0.5
+        q["cu_corr60"] = cxy / (sx * sf).replace(0, np.nan)
+    else:
+        q["cu_corr60"] = np.nan
     # 仮説(2026-11-21 19回目)：市場要因を除いた20日騰落＝20日騰落 − 60日ベータ×市場全体の20日騰落（個別の悪材料による下げ）
     q["idio20"] = q["ret20"] - q["beta60"].clip(-1, 3) * q["mkt20"]
     # 仮説(53回目9周目 担当1)：下げの原因の割合＝20日の下げ(≤-5%の銘柄のみ)のうち 市場(ベータ×市場の20日騰落)・業種(業種の20日騰落の中央値)で説明できる割合
@@ -2581,6 +2593,7 @@ GRID = {
     "mkt_ab25_chg5": [(">=", 0.15), (">=", 0.05), ("<=", -0.15)],
     "gap_dn_cnt20": [(">=", 4), (">=", 2), ("<=", 0)],
     "oil_corr60": [(">=", 0.15), (">=", 0.05), ("<=", -0.1)],
+    "cu_corr60": [(">=", 0.35), (">=", 0.25), ("<=", 0.1)],
     "sec_ab25_chg5": [(">=", 0.2), (">=", 0.05), ("<=", -0.2)],
     "jp_us_dd": [("<=", -0.08), ("<=", -0.04), (">=", 0.02)],
     "vmax_ret": [("<=", -0.05), ("<=", -0.02), (">=", 0.02)],
@@ -2879,7 +2892,7 @@ LABEL = {
     "turn_up": "連続安の後の初めての陽線(当日上げた日の直前の連続下落日数)", "qe_days": "四半期末(3・6・9・12月末)までの暦日数", "pen_days": "年金支給日(偶数月15日)までの暦日数", "bank_sp20": "銀行株−それ以外の20日騰落の差(中央値)", "bank_sp5": "銀行株−それ以外の5日騰落の差(中央値)", "jgb10y_chg5": "日本10年国債金利の5日変化(%pt・前日)", "jgb10y_chg60": "日本10年国債金利の60日変化(%pt・前日)", "re_sp20": "不動産株−それ以外の20日騰落の差(中央値)", "jgb2y_chg5": "日本2年国債金利の5日変化(%pt・前日)", "shadow_hi": "上ヒゲの長さ/株価", "tv_conc": "売買代金の上位20銘柄への集中度(市場全体)", "nfp_days": "米雇用統計(毎月第1金曜)までの暦日数", "sec_pbr_rel": "業種のPBR中央値/市場のPBR中央値(対数)", "grw_tv_rel": "売買代金に占めるグロース市場の割合(5日平均)の60日平均比", "sec_fcm_rel": "業種の予想営業利益率の中央値−市場の中央値", "sec_opy_pre": "40営業日前の業種の予想営業利益利回り−市場(急落前の割高さ)", "sec_sy_rel": "業種の売上高利回り(売上/時価総額)の中央値/市場の中央値(対数)", "opy_rank_sec": "業種内の予想営業利益利回りの順位(1=業種で最も割安)", "cl_vwap1": "終値−当日の平均約定価格(売買代金/出来高)の比(プラス=引けにかけ買われた)", "cl_vwap5": "終値−当日の平均約定価格の比(5日平均)", "mkt_cl_vwap": "市場全体の終値−平均約定価格の比(中央値)", "cl_up_cnt5": "直近5日で終値≥当日の平均約定価格だった日数", "wti_jpy_ret20": "円建て原油(WTI×ドル円)の20日騰落(前日)", "msci_days": "MSCIの定期見直し(2・5・8・11月末)までの暦日数", "op_prog": "営業利益の進捗率-標準進捗(会社予想比)", "mkt_stop_hi5": "市場全体でストップ高で引けた銘柄の割合(5日平均)", "mkt_stop_net5": "市場全体のストップ高−ストップ安の銘柄の割合(5日平均)", "mkt_stop_hi_rel": "市場全体のストップ高の割合(5日平均)/60日平均", "sec_stop_hi20": "同業種でストップ高で引けた銘柄の割合(20日平均)", "sec_rot20": "33業種の20日騰落の順位と20日前の順位の相関(マイナス=主役の業種が入れ替わった)", "mkt_up10_5": "市場全体で前日比+10%以上の銘柄の割合(5日平均)", "sec_stop_lo5": "同業種でストップ安で引けた銘柄の割合(5日平均)", "mkt_stop_cool": "ストップ高の割合(5日平均)/直近10日の最大(小さい=投機熱が冷め始めた)", "stop_hi60": "直近60日でストップ高で引けた日数", "mkt_up10_rel": "前日比+10%以上の銘柄の割合(5日平均)/60日平均", "sec_rot_chg": "業種の順位相関−その20日平均", "sec_stop_rel20": "同業種のストップ高の割合(20日平均)−市場全体", "prog_gap": "営業利益の進捗-売上の進捗(プラス=利益率が想定より良い)", "sec_cl_vwap": "業種全体の終値−平均約定価格の比(中央値)", "sy_rank_sec": "業種内の売上高利回りの順位(1=業種で最も割安)", "sec_opy_chg20": "業種の予想営業利益利回り−市場の20日変化(プラス=業種の割高さが解消)", "mkt_hi60_frac": "市場全体で60日高値を付けた銘柄の割合", "mkt_hl60": "市場全体の60日高値の割合−60日安値の割合", "mkt_shoot5": "市場全体で上ヒゲ≥2%の銘柄の割合(5日平均)", "mkt_hammer5": "市場全体で下ヒゲ≥2%の銘柄の割合(5日平均)", "sec_opy_rel": "業種の予想営業利益利回りの中央値−市場の中央値", "tv_conc_chg20": "売買代金の上位20銘柄への集中度−20日平均", "shooting5": "直近5日で上ヒゲ≥2%の日数", "stress_n": "市場全体のストレスの同時発生数(ディフェンシブ逃避・夜間の下げ・製造業の不振・指数の下落・金利の低下の5つ)", "stress_off": "市場全体のストレス数−直近10日の最大(マイナス=和らぎ始め)", "jgb_slope_chg5": "日本国債 10年-2年金利差の5日変化(%pt・前日)",
     "fomc_next": "FOMCの結果が判明するまでの営業日数", "fomc_prev": "FOMCの結果が判明してからの営業日数",
     "cn_ret20": "中国株(上証50 ETF)の20日騰落", "cn_ret5": "中国株(上証50 ETF)の5日騰落",
-    "cu_ret20": "銅(ETF)の20日騰落", "cu_ret5": "銅(ETF)の5日騰落", "cu_au20": "銅/金の比の20日変化(対数)",
+    "cu_ret20": "銅(ETF)の20日騰落", "cu_corr60": "銅(ETF)との60日相関(世界景気への連動)", "cu_ret5": "銅(ETF)の5日騰落", "cu_au20": "銅/金の比の20日変化(対数)",
     "gold_ret20": "金(ETF)の20日騰落", "bond_ret20": "国債ETFの20日騰落", "reit_ret20": "REIT(ETF)の20日騰落",
     "nk_ret20": "日経225(ETF)の20日騰落", "vix": "VIX恐怖指数(前日)", "vix_chg5": "VIXの5日変化(ポイント)",
     "us10y_chg60": "米10年金利の60日変化(%pt・前日)", "us10y_hi250": "米10年金利の1年高値からの差(%pt・前日。0=高値更新中)",
@@ -3008,7 +3021,7 @@ def fmt_cond(f, op, th):
         return "ディフェンシブ業種" if op == ">=" else "ディフェンシブ業種以外"
     if f == "is_fin":
         return "金融業" if op == ">=" else "金融業以外"
-    if f in ("sec_vratio", "mkt_vratio", "vratio", "rsi14", "clpos", "vdry", "pbr", "vol_exp", "vix_rel60", "sec_crash_pk", "vix_pk20", "sec_wide", "hammer5", "ac20", "px_lvl", "clpos5", "sec_corr60", "sec_tv_rank", "sec_up_frac", "tv5_60", "rng5_20", "us_corr60", "sec_above25", "mkt_above25", "lo_cnt20", "sec_mcap_rank", "oil_corr60", "ret20_xr", "rsi2", "rsi_div", "sec_rsi2", "ret1_z", "sec_lo60_frac", "sec_rank5", "prior_crash", "eff20", "sec_lo60_off", "mkt_rv_exp", "mkt_rv_off", "mkt_ac20", "mkt_ac60", "mkt_vr60", "opy_rank_sec", "sy_rank_sec", "cl_up_cnt5", "mkt_stop_hi_rel", "sec_rot20", "sec_rot_chg", "mkt_up10_rel", "mkt_stop_cool", "mkt_speed", "sales_yld", "mkt_dn_tv", "mkt_dn_tv5", "disc_season", "fx_tail20", "rate_corr60", "rate_tail20", "fx_tail5", "oil_tail20", "sec_fx_tail20", "fx_tail_rel", "us_tail20", "sec_us_tail20", "riskoff5", "riskoff_off", "us_rv_ratio", "lim_dn20", "lim_up20", "vix_corr60", "vix_tail5", "fye_months", "gold_corr60", "gold_tail20", "beta_up60", "beta_dn60", "beta_asym", "vix_rv_gap", "pbr_cross1", "pbr_vs1", "split60", "split120", "rsplit120", "big_dn20", "big_dn_share", "ovh10", "ovh_all", "gap_cnt", "mkt_gap_frac", "sup5", "sec_gap_frac", "sec_crash_hit", "bd_left", "up_vol5", "sec_cap_age", "sec_cap_days10", "mg_ratio", "mg_long_d", "nk_beta", "nk_beta120", "fomc_next", "fomc_prev", "boj_next", "boj_prev", "mkt_tv_rel", "dn_vol_dry", "pv_corr20", "sec_pv_corr20", "pv_corr_rel", "pv_corr_chg", "mkt_pv_corr20", "pv40_rel", "q_start5", "cmf20", "cmf_rel", "sec_tv_shr", "tv_shr_sec", "mkt_fc_up", "sec_tv_shr_pk10", "reb_cnt20", "inside1", "nr4", "ovn_share20"):
+    if f in ("sec_vratio", "mkt_vratio", "vratio", "rsi14", "clpos", "vdry", "pbr", "vol_exp", "vix_rel60", "sec_crash_pk", "vix_pk20", "sec_wide", "hammer5", "ac20", "px_lvl", "clpos5", "sec_corr60", "sec_tv_rank", "sec_up_frac", "tv5_60", "rng5_20", "us_corr60", "sec_above25", "mkt_above25", "lo_cnt20", "sec_mcap_rank", "oil_corr60", "ret20_xr", "rsi2", "rsi_div", "sec_rsi2", "ret1_z", "sec_lo60_frac", "sec_rank5", "prior_crash", "eff20", "sec_lo60_off", "mkt_rv_exp", "mkt_rv_off", "mkt_ac20", "mkt_ac60", "mkt_vr60", "opy_rank_sec", "sy_rank_sec", "cl_up_cnt5", "mkt_stop_hi_rel", "sec_rot20", "sec_rot_chg", "mkt_up10_rel", "mkt_stop_cool", "mkt_speed", "sales_yld", "mkt_dn_tv", "mkt_dn_tv5", "disc_season", "fx_tail20", "rate_corr60", "cu_corr60", "rate_tail20", "fx_tail5", "oil_tail20", "sec_fx_tail20", "fx_tail_rel", "us_tail20", "sec_us_tail20", "riskoff5", "riskoff_off", "us_rv_ratio", "lim_dn20", "lim_up20", "vix_corr60", "vix_tail5", "fye_months", "gold_corr60", "gold_tail20", "beta_up60", "beta_dn60", "beta_asym", "vix_rv_gap", "pbr_cross1", "pbr_vs1", "split60", "split120", "rsplit120", "big_dn20", "big_dn_share", "ovh10", "ovh_all", "gap_cnt", "mkt_gap_frac", "sup5", "sec_gap_frac", "sec_crash_hit", "bd_left", "up_vol5", "sec_cap_age", "sec_cap_days10", "mg_ratio", "mg_long_d", "nk_beta", "nk_beta120", "fomc_next", "fomc_prev", "boj_next", "boj_prev", "mkt_tv_rel", "dn_vol_dry", "pv_corr20", "sec_pv_corr20", "pv_corr_rel", "pv_corr_chg", "mkt_pv_corr20", "pv40_rel", "q_start5", "cmf20", "cmf_rel", "sec_tv_shr", "tv_shr_sec", "mkt_fc_up", "sec_tv_shr_pk10", "reb_cnt20", "inside1", "nr4", "ovn_share20"):
         return f"{lab} {op} {th:g}"
     return f"{lab} {op} {th*100:+g}%"
 
