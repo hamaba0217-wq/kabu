@@ -4701,10 +4701,10 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
                 ok = np.isfinite(o[a_]) & (o[a_] > 0)
                 ii, a_ = ii[ok], a_[ok]
                 off = a_[:, None] + np.arange(MAXH)[None, :]
-                return o[a_], h[off], lo[off], c[off]
+                return o[a_], h[off], lo[off], c[off], o[off]
 
             def _exit(px, tp, sl, hold):
-                op, hh, ll, cc = px
+                op, hh, ll, cc, oo = px
                 if len(op) == 0:
                     return None
                 hh, ll, cc = hh[:, :hold], ll[:, :hold], cc[:, :hold]
@@ -4715,7 +4715,11 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
                 d_tp = np.where(hit_tp.any(1), hit_tp.argmax(1), big)
                 d_sl = np.where(hit_sl.any(1), hit_sl.argmax(1), big)
                 last = cc[:, -1] / op - 1
-                pnl = np.where((d_sl <= d_tp) & (d_sl < big), -sl if sl else 0.0,
+                # 損切りの日に始値がすでに損切りラインより下なら始値で売る（本番の定義と同じ）
+                _ds = np.minimum(d_sl, hold - 1)
+                _osl = oo[np.arange(n), _ds] / op - 1
+                _slp = np.minimum(-sl, np.where(np.isfinite(_osl), _osl, -sl)) if sl else 0.0
+                pnl = np.where((d_sl <= d_tp) & (d_sl < big), _slp,
                                np.where(d_tp < big, tp, last))
                 pnl = np.where(np.isfinite(pnl), pnl, np.nan)
                 days = np.minimum(np.minimum(d_tp, d_sl), hold - 1) + 1
@@ -4731,7 +4735,7 @@ def robustness_report(q, conds, edges, base, path=None, singles=None):
             if all(cc[0] in q.columns for cc in _am):
                 _rows.append(("Amihud急変≥200%×窓≥2%×ボラ≥4%", _paths(dedup_trades(q, apply(q, _am)))))
             md += ["", f"## 利確×損切り×日数の比較（研究③の宿題。情報用：本来は +{TP*100:g}%・-{SL*100:g}%・{HOLD}日）", "",
-                   "各セルは 平均損益／1日あたり／下位10%の損。同じ日に両方届いたら損切りが先。", ""]
+                   "各セルは 平均損益／1日あたり／下位10%の損。同じ日に両方届いたら損切りが先、損切りの日に始値が損切りラインより下なら始値で売る。", ""]
             for lab_, px_ in _rows:
                 if px_ is None or len(px_[0]) == 0:
                     continue
